@@ -41,6 +41,7 @@ internal partial class AccountProfileDialog : Window
         AccountBox.Text = profile.AccountName;
         AliasBox.Text = profile.Alias;
         UserPrefsPathBox.Text = profile.UserPrefsPath;
+        ClientPathBox.Text = profile.ClientPath;
         PasswordHintText.Text = profile.PasswordNeedsReentry
             ? "Password needs re-entering: the saved one can't be read on this Windows user (settings copied from another user or PC?). Type it again to launch this account."
             : !profile.HasSavedPassword
@@ -68,6 +69,7 @@ internal partial class AccountProfileDialog : Window
         CancelButton.Click += (_, _) => Close(false);
         BrowseUserPrefsButton.Click += async (_, _) => await BrowseUserPrefsAsync();
         SnapshotUserPrefsButton.Click += (_, _) => SnapshotLiveUserPrefs();
+        BrowseClientPathButton.Click += async (_, _) => await BrowseClientPathAsync();
     }
 
     /// <summary>
@@ -135,6 +137,29 @@ internal partial class AccountProfileDialog : Window
         UserPrefsPathBox.Text = Path.GetFullPath(files[0].Path.LocalPath);
     }
 
+    private async System.Threading.Tasks.Task BrowseClientPathAsync()
+    {
+        var topLevel = GetTopLevel(this);
+        if (topLevel == null)
+            return;
+
+        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select this account's acclient.exe",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("AC client (acclient.exe)") { Patterns = [AcClientPathResolver.ClientExeName] },
+                new FilePickerFileType("All Files") { Patterns = ["*"] }
+            ]
+        });
+
+        if (files.Count == 0)
+            return;
+
+        ClientPathBox.Text = Path.GetFullPath(files[0].Path.LocalPath);
+    }
+
     private void SnapshotLiveUserPrefs()
     {
         string stashPath = UserPrefsPathBox.Text?.Trim() ?? string.Empty;
@@ -198,6 +223,13 @@ internal partial class AccountProfileDialog : Window
             return;
         }
 
+        string clientPath = AcClientPathResolver.Clean(ClientPathBox.Text);
+        if (clientPath.Length > 0 && AcClientPathResolver.Problem(clientPath) is string clientProblem)
+        {
+            ValidationText.Text = clientProblem;
+            return;
+        }
+
         if (server != null)
             _profile.ServerId = server.Id;
         _profile.AccountName = AccountBox.Text.Trim();
@@ -218,6 +250,7 @@ internal partial class AccountProfileDialog : Window
 
         _profile.Alias = AliasBox.Text?.Trim() ?? string.Empty;
         _profile.UserPrefsPath = UserPrefsPathBox.Text?.Trim() ?? string.Empty;
+        _profile.ClientPath = clientPath;
 
         Close(true);
     }

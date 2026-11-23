@@ -50,6 +50,10 @@ internal sealed class LaunchAccountProfile
     /// whatever happens to be in place.
     public string UserPrefsPath { get; set; } = string.Empty;
 
+    /// Optional acclient.exe for this account (its own install folder). Empty = the launcher's
+    /// AC client path, or Decal's client for Decal-mode accounts. See AcClientPathResolver.
+    public string ClientPath { get; set; } = string.Empty;
+
     /// Which modding stack to inject when this account is launched. Defaults to
     /// RynthCore. Decal mode launches AC with Decal's Inject.dll instead and
     /// does not load the RynthCore engine into the process.
@@ -96,6 +100,7 @@ internal sealed class LaunchAccountProfile
             WindowWidth = WindowWidth,
             WindowHeight = WindowHeight,
             UserPrefsPath = UserPrefsPath,
+            ClientPath = ClientPath,
             InjectionMode = InjectionMode,
             OnLoginCommandsByCharacter = new Dictionary<string, List<string>>(OnLoginCommandsByCharacter, StringComparer.OrdinalIgnoreCase),
             OnLoginWaitMs = OnLoginWaitMs,
@@ -117,6 +122,7 @@ internal sealed class LaunchAccountProfile
         WindowWidth = source.WindowWidth;
         WindowHeight = source.WindowHeight;
         UserPrefsPath = source.UserPrefsPath;
+        ClientPath = source.ClientPath;
         InjectionMode = source.InjectionMode;
         OnLoginCommandsByCharacter = new Dictionary<string, List<string>>(source.OnLoginCommandsByCharacter, StringComparer.OrdinalIgnoreCase);
         OnLoginWaitMs = source.OnLoginWaitMs;

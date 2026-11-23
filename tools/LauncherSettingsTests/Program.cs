@@ -245,7 +245,7 @@ internal static class Program
                     Id = "id1", AccountName = "Acct", PasswordProtected = "blob", LegacyPlainPassword = "legacy",
                     PasswordNeedsReentry = true, CharacterName = "Char", Alias = "Al", ServerId = "srv",
                     WindowX = 1, WindowY = 2, WindowWidth = 300, WindowHeight = 400, UserPrefsPath = @"C:\p.ini",
-                    InjectionMode = InjectionMode.Headless,
+                    ClientPath = @"C:\AC\A\acclient.exe", InjectionMode = InjectionMode.Headless,
                     OnLoginCommandsByCharacter = new(StringComparer.OrdinalIgnoreCase) { ["Char"] = ["/say hi"] },
                     OnLoginWaitMs = 1234,
                 };
@@ -718,6 +718,55 @@ internal static class Program
                 Check(CrashDumpWriterRule.TargetPid("notepad", "notepad.exe 1234") == null, "not a dump writer: none");
                 Check(CrashDumpWriterRule.TargetPid("createdump", null) == null && CrashDumpWriterRule.TargetPid("createdump", "") == null,
                     "no command line: none");
+            });
+
+            Scenario("client path: which acclient.exe each account launches", root, () =>
+            {
+                const string global = @"C:\Turbine\Asheron's Call\acclient.exe";
+                const string decal = @"D:\Decal AC\acclient.exe";
+                const string own = @"C:\AC\A\acclient.exe";
+                Func<string?> withDecal = () => decal, noDecal = () => null;
+                foreach (InjectionMode mode in Enum.GetValues<InjectionMode>())
+                {
+                    var account = new LaunchAccountProfile { ClientPath = $"  \"{own}\" ", InjectionMode = mode };
+                    Check(AcClientPathResolver.Resolve(account, global, withDecal) == new ResolvedAcClientPath(own, AcClientPathSource.Account),
+                        $"{mode}: the account's own client wins (trimmed, unquoted)");
+                }
+
+                ResolvedAcClientPath R(InjectionMode mode, Func<string?> portal) =>
+                    AcClientPathResolver.Resolve(new LaunchAccountProfile { InjectionMode = mode }, " " + global + " ", portal);
+                Check(R(InjectionMode.RynthCore, withDecal) == new ResolvedAcClientPath(global, AcClientPathSource.Global), "RynthCore, blank: global");
+                Check(R(InjectionMode.Headless, withDecal) == new ResolvedAcClientPath(global, AcClientPathSource.Global), "Headless, blank: global");
+                Check(R(InjectionMode.Decal, withDecal) == new ResolvedAcClientPath(decal, AcClientPathSource.Decal), "Decal, blank: Decal's client");
+                Check(R(InjectionMode.DecalBridge, withDecal) == new ResolvedAcClientPath(decal, AcClientPathSource.Decal), "Decal + RynthCore, blank: Decal's client");
+                Check(R(InjectionMode.Decal, noDecal) == new ResolvedAcClientPath(global, AcClientPathSource.Global), "Decal, blank, no PortalPath: global");
+                Check(R(InjectionMode.DecalBridge, () => "  ") == new ResolvedAcClientPath(global, AcClientPathSource.Global), "blank PortalPath: global");
+
+                string folder = Path.Combine(_dir, "AC1");
+                Directory.CreateDirectory(folder);
+                string client = Path.Combine(folder, "acclient.exe");
+                string renamed = Path.Combine(folder, "acclient2.exe");
+                File.WriteAllText(client, "");
+                File.WriteAllText(renamed, "");
+                Check(AcClientPathResolver.Problem(client) == null, "an existing acclient.exe is fine");
+                Check(AcClientPathResolver.Problem(Path.Combine(folder, "missing", "acclient.exe"))?.Contains("missing or invalid") == true, "missing file refused");
+                Check(AcClientPathResolver.Problem("")?.Contains("missing or invalid") == true, "blank refused");
+                Check(AcClientPathResolver.Problem(renamed)?.Contains("acclient.exe") == true, "a renamed client refused");
+                Check(AcClientPathResolver.Problem(new ResolvedAcClientPath(renamed, AcClientPathSource.Global)) == null, "the launcher's own path keeps any name");
+                Check(AcClientPathResolver.Problem(new ResolvedAcClientPath(renamed, AcClientPathSource.Account)) != null, "an account's path must be acclient.exe");
+            });
+
+            Scenario("client path: saved with the account", root, () =>
+            {
+                AppSettings s = Sample();
+                s.AccountProfiles[0].ClientPath = @"C:\AC\A\acclient.exe";
+                AppSettingsStore.Save(s);
+                AppSettings loaded = AppSettingsStore.Load();
+                Check(loaded.AccountProfiles.First(a => a.Id == "a").ClientPath == @"C:\AC\A\acclient.exe", "ClientPath round trips");
+                Check(loaded.AccountProfiles.First(a => a.Id == "b").ClientPath == "", "blank by default");
+
+                File.WriteAllText(Main_, """{ "AccountProfiles": [ { "Id": "old", "AccountName": "Old" } ] }""");
+                Check(AppSettingsStore.Load().AccountProfiles.Single().ClientPath == "", "a file from before the field: blank");
             });
 
             Scenario("crash dump writers: how long the kills wait", root, () =>

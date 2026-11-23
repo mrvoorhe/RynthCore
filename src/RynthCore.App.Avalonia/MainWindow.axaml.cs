@@ -1088,6 +1088,8 @@ internal partial class MainWindow : Window
                 FontSize = 11.5,
                 Margin = new Thickness(0)
             };
+            if (AcClientPathResolver.Clean(account.ClientPath) is { Length: > 0 } ownClient)
+                ToolTip.SetTip(checkBox, $"AC client: {ownClient}");
 
             checkBox.IsCheckedChanged += (_, _) =>
             {
@@ -1406,15 +1408,54 @@ internal partial class MainWindow : Window
     /// <summary>An account was just set to Decal + RynthCore: register now (the one prompt, if needed).</summary>
     private async Task EnableDecalBridgeAsync()
     {
-        bool ok = await EnsureDecalBridgeAsync(DecalBridgeAcClientPath, interactive: true);
+        bool ok = await EnsureDecalBridgeForAllClientsAsync(interactive: true);
         if (ok)
             AppendActivity("Decal bridge ready: Decal + RynthCore accounts can launch.");
     }
 
     // ── Decal bridge: register where this PC's client reads, check, explain ─────────────
 
-    private string DecalBridgeAcClientPath =>
-        DecalLocator.TryGetDecalAcClientPath() ?? AcClientPathTextBox.Text?.Trim() ?? string.Empty;
+    /// <summary>
+    /// The clients Decal + RynthCore accounts launch (one entry per distinct exe; the bridge check
+    /// depends on the exe). Decal's client, else the launcher's, when no account uses the mode.
+    /// </summary>
+    private List<string> DecalBridgeAcClientPaths
+    {
+        get
+        {
+            List<string> paths = DistinctClientPaths(
+                _settings.AccountProfiles.Where(a => a.InjectionMode == InjectionMode.DecalBridge),
+                account => ResolveClientPath(account, useDecalClient: true)).ToList();
+            if (paths.Count == 0)
+                paths.Add(DecalLocator.TryGetDecalAcClientPath() ?? AcClientPathTextBox.Text?.Trim() ?? string.Empty);
+            return paths;
+        }
+    }
+
+    private ResolvedAcClientPath ResolveClientPath(LaunchAccountProfile account, bool useDecalClient) =>
+        AcClientPathResolver.Resolve(account, AcClientPathTextBox.Text,
+            useDecalClient ? DecalLocator.TryGetDecalAcClientPath : static () => null);
+
+    private static IEnumerable<string> DistinctClientPaths(
+        IEnumerable<LaunchAccountProfile> accounts, IReadOnlyDictionary<LaunchAccountProfile, ResolvedAcClientPath> clientPaths) =>
+        DistinctClientPaths(accounts, account => clientPaths[account]);
+
+    private static IEnumerable<string> DistinctClientPaths(
+        IEnumerable<LaunchAccountProfile> accounts, Func<LaunchAccountProfile, ResolvedAcClientPath> resolve) =>
+        accounts.Select(account => resolve(account).Path)
+            .Where(path => path.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>EnsureDecalBridgeAsync for every Decal + RynthCore client; false when any fails.</summary>
+    private async Task<bool> EnsureDecalBridgeForAllClientsAsync(bool interactive)
+    {
+        foreach (string clientPath in DecalBridgeAcClientPaths)
+        {
+            if (!await EnsureDecalBridgeAsync(clientPath, interactive))
+                return false;
+        }
+        return true;
+    }
 
     /// <summary>
     /// Registers the Decal bridge in Decal's filter list for all users
@@ -1558,7 +1599,7 @@ internal partial class MainWindow : Window
         string bridgeLine = string.Empty;
         if (result.Removed.Count > 0 && _settings.AccountProfiles.Any(a => a.InjectionMode == InjectionMode.DecalBridge))
         {
-            bool ok = await EnsureDecalBridgeAsync(DecalBridgeAcClientPath, interactive: true);
+            bool ok = await EnsureDecalBridgeForAllClientsAsync(interactive: true);
             bridgeLine = ok
                 ? "\n\nThe RynthCore Decal bridge is registered for all users again (an account uses Decal + RynthCore)."
                 : "\n\nThe RynthCore Decal bridge is NOT registered for all users (see the Activity tab); Decal + RynthCore can't be used until it is.";
@@ -1571,17 +1612,21 @@ internal partial class MainWindow : Window
     }
 
     /// <summary>Recovery Actions > Check Decal bridge: the read-only check, with a Repair button when it fails.</summary>
+    /// <remarks>One report per distinct Decal + RynthCore client (accounts can have their own).</remarks>
     private async Task CheckDecalBridgeAsync()
     {
-        string acClientPath = DecalBridgeAcClientPath;
-        DecalBridgeCheck.Result check = RealDecalCheckHost.Check(DecalBridgeRegistration.DefaultBridgeDirectory, acClientPath, EngineJsonStore.Path);
-        LauncherDiag.Info($"DECALBRIDGE: check (button):{Environment.NewLine}{check.ToReport()}");
-        AppendActivity(check.Summary);
-        bool repair = await DecalBridgeDialog.ShowReportAsync(this, check, offerRepair: check.Blocking && check.DecalInstalled);
-        if (!repair)
-            return;
-        bool ok = await EnsureDecalBridgeAsync(acClientPath, interactive: true);
-        AppendActivity(ok ? "Decal bridge repaired: a Decal + RynthCore client started now will load it." : "Decal bridge repair did not finish (see above).");
+        List<string> clientPaths = DecalBridgeAcClientPaths;
+        foreach (string acClientPath in clientPaths)
+        {
+            DecalBridgeCheck.Result check = RealDecalCheckHost.Check(DecalBridgeRegistration.DefaultBridgeDirectory, acClientPath, EngineJsonStore.Path);
+            LauncherDiag.Info($"DECALBRIDGE: check (button) for {acClientPath}:{Environment.NewLine}{check.ToReport()}");
+            AppendActivity(clientPaths.Count > 1 ? $"{acClientPath}: {check.Summary}" : check.Summary);
+            bool repair = await DecalBridgeDialog.ShowReportAsync(this, check, offerRepair: check.Blocking && check.DecalInstalled);
+            if (!repair)
+                continue;
+            bool ok = await EnsureDecalBridgeAsync(acClientPath, interactive: true);
+            AppendActivity(ok ? "Decal bridge repaired: a Decal + RynthCore client started now will load it." : "Decal bridge repair did not finish (see above).");
+        }
     }
 
     private void UpdateCheckedLaunchTargetsFromUi()
@@ -1757,19 +1802,27 @@ internal partial class MainWindow : Window
         List<LaunchAccountProfile> headlessAccounts = accountsToLaunch.Where(a => a.InjectionMode == InjectionMode.Headless).ToList();
         List<LaunchAccountProfile> clientAccounts = accountsToLaunch.Where(a => a.InjectionMode != InjectionMode.Headless).ToList();
 
-        string acPath = AcClientPathTextBox.Text?.Trim() ?? string.Empty;
         string enginePath = string.Empty;
         string extraArguments = string.Empty;
         bool shouldInject = AutoInjectAfterLaunchCheckBox.IsChecked == true;
         string? decalInjectPath = null;
 
+        // Each account's acclient.exe (its own ClientPath, else Decal's or the launcher's). Without
+        // auto-inject every account used the launcher's path, Decal ones included, and still does.
+        Dictionary<LaunchAccountProfile, ResolvedAcClientPath> clientPaths = accountsToLaunch.ToDictionary(
+            a => a, a => ResolveClientPath(a, useDecalClient: shouldInject));
+
+        clientAccounts.RemoveAll(account =>
+        {
+            if (AcClientPathResolver.Problem(clientPaths[account]) is not string pathProblem)
+                return false;
+            AppendActivity($"Launch blocked for {account.DisplayName}: {pathProblem}");
+            return true;
+        });
         if (clientAccounts.Count > 0)
         {
             string? clientBlock = null;   // why the acclient accounts can't launch
             bool logClientBlock = true;
-
-            if (string.IsNullOrWhiteSpace(acPath) || !File.Exists(acPath))
-                clientBlock = "AC client path is missing or invalid.";
 
             if (clientBlock == null)
             {
@@ -1817,13 +1870,16 @@ internal partial class MainWindow : Window
             // Registered where THIS PC's AC client reads Decal's filter list, then checked: a
             // client that wouldn't load the bridge runs the old coexistence path (no overlay, then
             // a crash), so such a launch is blocked with the reason.
-            if (clientBlock == null && shouldInject && clientAccounts.Any(a => a.InjectionMode == InjectionMode.DecalBridge))
+            // Checked per client: whether Windows virtualizes a client depends on its exe.
+            if (clientBlock == null && shouldInject)
             {
-                string decalAcPath = DecalLocator.TryGetDecalAcClientPath() ?? acPath;
-                if (!await EnsureDecalBridgeAsync(decalAcPath, interactive: !isAutomaticLaunch))
+                foreach (string bridgeClient in DistinctClientPaths(clientAccounts.Where(a => a.InjectionMode == InjectionMode.DecalBridge), clientPaths))
                 {
-                    clientBlock = "a Decal + RynthCore client would not load the Decal bridge on this PC (see the lines above, or Recovery Actions > Check Decal bridge). " +
+                    if (await EnsureDecalBridgeAsync(bridgeClient, interactive: !isAutomaticLaunch))
+                        continue;
+                    clientBlock = $"a Decal + RynthCore client ({bridgeClient}) would not load the Decal bridge on this PC (see the lines above, or Recovery Actions > Check Decal bridge). " +
                                   "Pick RynthCore or Decal for those accounts until it passes.";
+                    break;
                 }
             }
 
@@ -1908,8 +1964,9 @@ internal partial class MainWindow : Window
         {
             SetOperationState(true);
             // acclient's own settings (multiple clients, intro videos); nothing a Headless launch reads.
-            if (accountsToLaunch.Any(a => a.InjectionMode != InjectionMode.Headless))
-                _launchSettings.Apply(acPath, _settings.AllowMultipleClients, _settings.SkipIntroVideos, AppendActivity);
+            // Intro videos are per install folder, so once per distinct client.
+            foreach (string clientPath in DistinctClientPaths(accountsToLaunch.Where(a => a.InjectionMode != InjectionMode.Headless), clientPaths))
+                _launchSettings.Apply(clientPath, _settings.AllowMultipleClients, _settings.SkipIntroVideos, AppendActivity);
             AppendActivity($"Preparing {launchLabel}.");
             HashSet<string> activeAccountKeys = GetActiveAccountKeys();
 
@@ -1993,36 +2050,25 @@ internal partial class MainWindow : Window
                     await Task.Delay(staggerMs);
 
                 var p = prepared[i];
+                ResolvedAcClientPath client = clientPaths[p.Account];
                 Task launchTask;
                 if (p.Account.InjectionMode == InjectionMode.Headless)
                 {
                     // rynth-headless.exe whether or not auto-inject is on (there is nothing to inject).
                     launchTask = LaunchOneHeadlessAsync(p.Account, ResolveServerForAccount(p.Account), headlessExePath,
-                        HeadlessLaunch.AcFolderFor(acPath), headlessPlugins, p.Summary, p.Context);
-                }
-                else if (!shouldInject)
-                {
-                    launchTask = LaunchOneNoInjectAsync(p.Account, acPath, p.Args, p.Summary, p.Context);
-                }
-                else if (p.Account.InjectionMode == InjectionMode.Decal)
-                {
-                    // Decal-mode launches use Decal's registered acclient.exe
-                    // (PortalPath) when set; falls back to the global path. The
-                    // distinction matters because Decal is built around the
-                    // C:\Turbine\Asheron's Call install, while the RynthCore
-                    // path may point at the private AcClient duplicate.
-                    string decalAcPath = DecalLocator.TryGetDecalAcClientPath() ?? acPath;
-                    launchTask = LaunchOneDecalInjectedAsync(p.Account, decalAcPath, p.Args, decalInjectPath!, null, p.Summary, p.Context);
-                }
-                else if (p.Account.InjectionMode == InjectionMode.DecalBridge)
-                {
-                    // Decal first, then RynthCore, in Decal's client (as Decal mode above).
-                    string decalAcPath = DecalLocator.TryGetDecalAcClientPath() ?? acPath;
-                    launchTask = LaunchOneDecalInjectedAsync(p.Account, decalAcPath, p.Args, decalInjectPath!, enginePath, p.Summary, p.Context);
+                        HeadlessLaunch.AcFolderFor(client.Path), headlessPlugins, p.Summary, p.Context);
                 }
                 else
                 {
-                    launchTask = LaunchOneInjectedAsync(p.Account, acPath, p.Args, enginePath, p.Summary, p.Context);
+                    AppendActivity($"{p.Account.DisplayName}: client {client.Path} ({client.SourceLabel}).");
+                    if (!shouldInject)
+                        launchTask = LaunchOneNoInjectAsync(p.Account, client.Path, p.Args, p.Summary, p.Context);
+                    else if (p.Account.InjectionMode == InjectionMode.Decal)
+                        launchTask = LaunchOneDecalInjectedAsync(p.Account, client.Path, p.Args, decalInjectPath!, null, p.Summary, p.Context);
+                    else if (p.Account.InjectionMode == InjectionMode.DecalBridge)
+                        launchTask = LaunchOneDecalInjectedAsync(p.Account, client.Path, p.Args, decalInjectPath!, enginePath, p.Summary, p.Context);
+                    else
+                        launchTask = LaunchOneInjectedAsync(p.Account, client.Path, p.Args, enginePath, p.Summary, p.Context);
                 }
                 launchTasks.Add(launchTask);
             }
@@ -4603,12 +4649,14 @@ internal partial class MainWindow : Window
                     return AcLaunchArgumentBuilder.MissingPasswordMessage(account.AccountName);
                 return $"{HeadlessLaunch.ExeName} " + string.Join(" ", HeadlessLaunch.BuildArguments(
                     HeadlessLaunch.ConfigPath(AppSettingsStore.SettingsDirectoryPath, account.Id),
-                    HeadlessLaunch.AcFolderFor(AcClientPathTextBox.Text)).Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+                    HeadlessLaunch.AcFolderFor(ResolveClientPath(account, useDecalClient: false).Path)).Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
             }
 
             // Never decrypts: a saved password shows as the mask. Extra Launch Arguments follow,
             // as they do at launch.
             string masked = _launchArgumentBuilder.BuildMaskedArguments(server, account);
+            if (AcClientPathResolver.Clean(account.ClientPath) is { Length: > 0 } ownClient)
+                masked = $"\"{ownClient}\" {masked}";
             if (AcLaunchArgumentBuilder.NeedsPassword(account))
                 return masked;   // the message saying why, not a command line
             return AcLaunchArgumentBuilder.ExtraArgumentsProblem(LaunchArgumentsTextBox.Text, out string extra) is string problem

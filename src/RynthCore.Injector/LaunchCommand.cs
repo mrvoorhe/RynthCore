@@ -171,6 +171,18 @@ internal static class LaunchCommand
             Log($"Account '{account.AccountName}' is set to Decal + RynthCore: injecting Decal, then RynthCore.");
         }
 
+        // --client, then the account's own client, then the private copy, then the launcher's path.
+        string clientPath;
+        if (!string.IsNullOrWhiteSpace(clientOverride))
+            clientPath = clientOverride!;
+        else if (!string.IsNullOrWhiteSpace(account.ClientPath))
+            clientPath = account.ClientPath.Trim().Trim('"');
+        else if (File.Exists(PrivateAcClientPath))
+            clientPath = PrivateAcClientPath;
+        else
+            clientPath = settings.AcClientPath ?? string.Empty;
+        Log($"AC client: {clientPath}");
+
         string? decalInjectPath = null;
         if (withDecal)
         {
@@ -187,7 +199,7 @@ internal static class LaunchCommand
                 try
                 {
                     var check = RynthCore.App.RealDecalCheckHost.Check(RynthCore.App.DecalBridgeRegistration.DefaultBridgeDirectory,
-                        RynthCore.App.DecalLocator.TryGetDecalAcClientPath(), null);
+                        clientPath, null);
                     Log((check.Blocking ? "WARNING: " : "") + check.Summary +
                         (check.Blocking ? " (RynthCore.Injector --decal-bridge check for details, --decal-bridge register to fix)" : ""));
                 }
@@ -218,13 +230,6 @@ internal static class LaunchCommand
         }
 
         // ── Resolve paths ────────────────────────────────────────────────────
-        string clientPath;
-        if (!string.IsNullOrWhiteSpace(clientOverride))
-            clientPath = clientOverride!;
-        else if (File.Exists(PrivateAcClientPath))
-            clientPath = PrivateAcClientPath;
-        else
-            clientPath = settings.AcClientPath ?? string.Empty;
 
         string enginePath = !string.IsNullOrWhiteSpace(engineOverride)
             ? engineOverride!
@@ -435,6 +440,7 @@ internal static class LaunchCommand
         public string PasswordProtected { get; set; } = string.Empty;  // DPAPI, base64
         public string CharacterName { get; set; } = string.Empty;
         public string ServerId { get; set; } = string.Empty;
+        public string ClientPath { get; set; } = string.Empty;
         public int OnLoginWaitMs { get; set; }
         public InjMode InjectionMode { get; set; }
     }

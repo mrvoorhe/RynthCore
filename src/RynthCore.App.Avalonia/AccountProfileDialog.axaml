@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="RynthCore.App.Avalonia.AccountProfileDialog"
         Width="600"
-        Height="720"
+        Height="800"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         Title="Account Profile"
@@ -59,6 +59,18 @@
                  Foreground="#9AA8B3"
                  TextWrapping="Wrap"
                  Text="Leave blank for the default path under %APPDATA%\RynthCore\prefs. The launcher snapshots live UserPreferences.ini back to the stash automatically when this client exits, so per-account chat tabs / hotkeys / UI layout persist across sessions." />
+
+      <TextBlock Text="AC client (optional)" Foreground="#EAF0F4" />
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBox x:Name="ClientPathBox"
+                 Grid.Column="0"
+                 Margin="0,0,6,0"
+                 Watermark="Leave blank to use the launcher's AC client path" />
+        <Button x:Name="BrowseClientPathButton" Grid.Column="1" Content="Browse..." />
+      </Grid>
+      <TextBlock Foreground="#9AA8B3"
+                 TextWrapping="Wrap"
+                 Text="This account's own acclient.exe, e.g. a separate copy of the install in its own folder. Blank: the launcher's AC client path (Decal accounts: Decal's client)." />
 
       <TextBlock x:Name="ValidationText" Foreground="#E2B348" TextWrapping="Wrap" />
     </StackPanel>
