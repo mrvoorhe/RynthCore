@@ -29,6 +29,7 @@
     <Compile Include="..\..\src\RynthCore.App\LaunchServerProfile.cs" Link="Linked\LaunchServerProfile.cs" />
     <Compile Include="..\..\src\RynthCore.App.Avalonia\DownloadProgress.cs" Link="Linked\DownloadProgress.cs" />
     <Compile Include="..\..\src\RynthCore.App.Avalonia\UpdateCardModel.cs" Link="Linked\UpdateCardModel.cs" />
+    <Compile Include="..\..\src\RynthCore.App.Avalonia\AutoUpdatePolicy.cs" Link="Linked\AutoUpdatePolicy.cs" />
     <Compile Include="..\..\src\RynthCore.App.Avalonia\UpdateTrust.cs" Link="Linked\UpdateTrust.cs" />
     <Compile Include="..\..\src\RynthCore.Engine\Plugins\PluginContractVersion.cs" Link="Linked\PluginContractVersion.cs" />
   </ItemGroup>

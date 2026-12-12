@@ -200,40 +200,8 @@ internal static unsafe class SmartBoxMouseHooks
     {
         _midDown = false;
         if (!IsInstalled) return;
-        AcMouseOver.Sample s = AcMouseOver.Read();
-        uint id;
-        if (s.Target == AcMouseTarget.AcWindow)
-        {
-            // One of AC's windows: the item whose icon is under the cursor (a pack, a corpse, a vendor's
-            // list, the paper doll), as AC identifies an icon for its tooltip. Live 2026-11-28: middle-
-            // clicks in the pack read AcWindow, and the pack is where it matters most.
-            // An item's own icon (UIElement_UIItem, type 0x10000032): its object id at +0x5FC
-            // (Init_UIItem 0x004E1DA0; a spell shortcut's icon has 0 there and its spell at +0x600).
-            // Live 2026-11-28 19:30: every pack press landed on one, and InqDropIconInfo had no answer
-            // for it. AC's own SmartBoxWrapper::FindObject reads the same field off the same type.
-            id = 0;
-            if (s.TypeKnown && s.Type == UIItemType && ClientObjectHooks.IsReadableSpan(s.Element + UIItemObjectOffset, 4))
-                id = unchecked((uint)Marshal.ReadInt32(s.Element + UIItemObjectOffset));
-            if (id == 0 && (!UiElementHooks.TryIdentifyElement(s.Element, out id, out _) || id == 0))
-            {
-                LogClick($"press on AC's window element 0x{s.ElementId:X8} (type 0x{s.Type:X8}): no item under the cursor");
-                return;
-            }
-            _midSource = "window";
-        }
-        else if (s.Target == AcMouseTarget.Nothing)
-        {
-            LogClick("press on nothing of AC's");
-            return;
-        }
-        else
-        {
-            // The 3D view (or AC's UI state unreadable): the object its hover find has under the cursor.
-            IntPtr w = _wrapper;
-            if (w == IntPtr.Zero) { LogClick("press: AC's 3D view not seen yet"); return; }
-            id = Hovered(w);
-            _midSource = "world";
-        }
+        if (!UnderCursor(out uint id, out string source, out string whyNot)) { LogClick("press " + whyNot); return; }
+        _midSource = source;
         _midDown = true;
         _midMoved = false;
         _midId = id;
@@ -254,6 +222,60 @@ internal static unsafe class SmartBoxMouseHooks
         if (id == 0) { LogClick("click on nothing"); return; }
         if (!ClientObjectHooks.TryGetWeenieObjectPtr(id, out _)) { LogClick($"click on 0x{id:X8}, gone"); return; }
         PlayerPicks.Record(id, PlayerPicks.Kind.MiddleClick, $"middle-click in the {_midSource}, held {held} ms");
+    }
+
+    /// <summary>
+    /// The object under the cursor as AC sees it: on one of AC's windows, the item whose icon is there; on the
+    /// 3D view, the hover find's object (0 over nothing). False, with the reason, when there is nothing to
+    /// read (AC's window under the cursor has no item, the mouse is over nothing of AC's, the 3D view not
+    /// seen yet). AC's main thread.
+    /// </summary>
+    private static bool UnderCursor(out uint id, out string source, out string whyNot)
+    {
+        id = 0;
+        source = "world";
+        whyNot = string.Empty;
+        AcMouseOver.Sample s = AcMouseOver.Read();
+        if (s.Target == AcMouseTarget.AcWindow)
+        {
+            // One of AC's windows: the item whose icon is under the cursor (a pack, a corpse, a vendor's
+            // list, the paper doll), as AC identifies an icon for its tooltip. Live 2026-11-28: middle-
+            // clicks in the pack read AcWindow, and the pack is where it matters most.
+            // An item's own icon (UIElement_UIItem, type 0x10000032): its object id at +0x5FC
+            // (Init_UIItem 0x004E1DA0; a spell shortcut's icon has 0 there and its spell at +0x600).
+            // Live 2026-11-28 19:30: every pack press landed on one, and InqDropIconInfo had no answer
+            // for it. AC's own SmartBoxWrapper::FindObject reads the same field off the same type.
+            if (s.TypeKnown && s.Type == UIItemType && ClientObjectHooks.IsReadableSpan(s.Element + UIItemObjectOffset, 4))
+                id = unchecked((uint)Marshal.ReadInt32(s.Element + UIItemObjectOffset));
+            if (id == 0 && (!UiElementHooks.TryIdentifyElement(s.Element, out id, out _) || id == 0))
+            {
+                id = 0;
+                whyNot = $"on AC's window element 0x{s.ElementId:X8} (type 0x{s.Type:X8}): no item under the cursor";
+                return false;
+            }
+            source = "window";
+            return true;
+        }
+        if (s.Target == AcMouseTarget.Nothing) { whyNot = "on nothing of AC's"; return false; }
+        // The 3D view (or AC's UI state unreadable): the object its hover find has under the cursor.
+        IntPtr w = _wrapper;
+        if (w == IntPtr.Zero) { whyNot = "before AC's 3D view was seen"; return false; }
+        id = Hovered(w);
+        return true;
+    }
+
+    /// <summary>
+    /// The object under the mouse now (an item's icon in AC's windows, or the 3D view's hovered object), for
+    /// the "Appraise" hotkey; 0 when there is none. AC's main thread; never throws.
+    /// </summary>
+    public static uint ObjectUnderCursor()
+    {
+        try
+        {
+            if (!IsInstalled || !UnderCursor(out uint id, out _, out _) || id == 0) return 0;
+            return ClientObjectHooks.TryGetWeenieObjectPtr(id, out _) ? id : 0;
+        }
+        catch { return 0; }
     }
 
     private static void LogClick(string what)

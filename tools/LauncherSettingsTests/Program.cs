@@ -762,6 +762,23 @@ internal static partial class Program
                 AppSettingsStore.Save(s);
                 Check(!AppSettingsStore.Load().FixPaletteLeak, "unchecked, saved and loaded: off");
             });
+
+            // "Update RynthNav map automatically": on by default, a missing key is on (settings from
+            // before it), and it saves on its own, apart from "Update plugins automatically".
+            Scenario("map auto-update: on by default, a missing key is on, saved apart from plugins", root, () =>
+            {
+                Check(new AppSettings().AutoUpdateNavData, "a new install: on");
+                File.WriteAllText(Main_, """{ "AutoUpdatePlugins": false }""");
+                AppSettings old = AppSettingsStore.Load();
+                Check(old.AutoUpdateNavData && !old.AutoUpdatePlugins, "an appsettings.json without the key: on (plugins stay off)");
+
+                AppSettings s = Sample();
+                s.AutoUpdatePlugins = true;
+                s.AutoUpdateNavData = false;
+                AppSettingsStore.Save(s);
+                AppSettings back = AppSettingsStore.Load();
+                Check(!back.AutoUpdateNavData && back.AutoUpdatePlugins, "map off, plugins on: saved and loaded as set");
+            });
         }
         finally
         {

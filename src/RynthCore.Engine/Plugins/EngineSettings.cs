@@ -33,7 +33,7 @@ internal static class EngineSettings
     private static bool _preventIdleLogoff = true;
     private static bool _closeOnServerDisconnect = true;
     // "FitGameViewToWindow": AC's 3D view put back to the full frame when a saved layout keeps it
-    // smaller (D3D9/GameViewFit; default on, hand-set false only).
+    // smaller (D3D9/GameViewFit; default on; Settings > Game Client).
     private static bool _fitGameViewToWindow = true;
     private static string _loggingLevel = "Info";
     private static DecalBridgeMode _decalBridgeMode = DecalBridgeMode.Auto;
@@ -313,13 +313,21 @@ internal static class EngineSettings
     /// <summary>"FitGameViewToWindow" in engine.json (default true, 2026-12-04): when a character's
     /// saved screen layout keeps AC's 3D view smaller than the game window (the 800x600 corner after
     /// another client went exclusive full screen), D3D9/GameViewFit loads a one-line layout at the
-    /// window's size with AC's own @loadui. Set false by hand to leave AC's view alone.</summary>
+    /// window's size with AC's own @loadui. Off (Settings > Game Client > Fit 3D View to Window,
+    /// since 2026-12-11) leaves AC's view alone.</summary>
     public static bool FitGameViewToWindow
     {
         get
         {
             EnsureLoaded();
             return _fitGameViewToWindow;
+        }
+        set
+        {
+            EnsureLoaded();
+            if (_fitGameViewToWindow == value) return;
+            _fitGameViewToWindow = value;
+            Save("FitGameViewToWindow");
         }
     }
 

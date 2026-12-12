@@ -5,6 +5,8 @@
 //  No AC, no D3D: tools/GameViewFitTests compiles this file in.
 // =============================================================================
 
+using System;
+
 namespace RynthCore.Engine.D3D9;
 
 /// <summary>
@@ -76,7 +78,7 @@ internal static class GameViewFitPolicy
     /// <summary>The chat line that loads it.</summary>
     public static string Command => "@loadui " + LayoutName;
 
-    public enum Step { Wait, Fit, GiveUp }
+    public enum Step { Wait, Fit, GiveUp, PlayersLayout }
 
     /// <summary>What one client remembers between samples.</summary>
     public sealed class State
@@ -86,6 +88,12 @@ internal static class GameViewFitPolicy
         public int Tries;
         public long LastTryMs;
         public bool GaveUp;
+        /// <summary>The view was the full frame at this frame size since the login (or our fit made it so).</summary>
+        public bool SawFull;
+        /// <summary>The player loaded a screen layout of their own (@loadui) at this frame size.</summary>
+        public bool PlayerLayout;
+        /// <summary>The short view was left as the player's; said once.</summary>
+        public bool LeftAlone;
 
         public void Reset()
         {
@@ -94,13 +102,39 @@ internal static class GameViewFitPolicy
             Tries = 0;
             LastTryMs = 0;
             GaveUp = false;
+            SawFull = false;
+            PlayerLayout = false;
+            LeftAlone = false;
         }
     }
 
     /// <summary>
+    /// True for a chat line that loads a screen layout of the player's own (<c>@loadui name</c>,
+    /// also <c>/loadui</c>), not ours.
+    /// </summary>
+    public static bool IsPlayerLayoutLoad(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return false;
+        string t = line.Trim();
+        if (t.Length < 7 || (t[0] != '@' && t[0] != '/')) return false;
+        if (!t.Substring(1).StartsWith("loadui", StringComparison.OrdinalIgnoreCase)) return false;
+        if (t.Length == 7 || !char.IsWhiteSpace(t[7])) return false;   // "@loaduix" is another command
+        string name = t.Substring(7).Trim();
+        return name.Length > 0 && !string.Equals(name, LayoutName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The player loaded their own layout: whatever size it gives the view is theirs.</summary>
+    public static void PlayerLoadedLayout(State s) => s.PlayerLayout = true;
+
+    /// <summary>
     /// One sample. <paramref name="inWorld"/> false (logged out, at character select) forgets
     /// everything; <paramref name="busy"/> (portal space, a world transition) only restarts the
-    /// wait. A view that is no longer short ends a run of tries, so a later drop is fitted again.
+    /// wait. A view that is no longer short ends a run of tries. A view that goes short at a frame
+    /// size it was already full at (the player loaded their own UI: a 2026-12-10 report, a standard UI
+    /// with a smaller 3D view was refitted to the whole window), or after the player's own
+    /// @loadui, is the player's and left alone until the frame size changes or the next login.
+    /// The stuck case this exists for (a saved layout short from the login, or a display-mode
+    /// drop that resets the frame) is still fitted.
     /// </summary>
     public static Step Next(State s, long nowMs, bool inWorld, bool busy, bool isShort, int frameW, int frameH)
     {
@@ -114,22 +148,36 @@ internal static class GameViewFitPolicy
             s.ShortSinceMs = -1;
             return Step.Wait;
         }
+        if (frameW != s.FrameW || frameH != s.FrameH)
+        {
+            // A new frame size (a Reset): AC may size its view to it by itself, so the wait starts over,
+            // and what the player chose at the old size no longer holds.
+            s.FrameW = frameW;
+            s.FrameH = frameH;
+            s.Tries = 0;
+            s.GaveUp = false;
+            s.SawFull = false;
+            s.PlayerLayout = false;
+            s.LeftAlone = false;
+            s.ShortSinceMs = isShort ? nowMs : -1;
+            if (!isShort) s.SawFull = true;
+            return Step.Wait;
+        }
         if (!isShort)
         {
             s.ShortSinceMs = -1;
             s.Tries = 0;
             s.GaveUp = false;
+            s.SawFull = true;
+            s.LeftAlone = false;
             return Step.Wait;
         }
-        if (frameW != s.FrameW || frameH != s.FrameH)
+        if (s.SawFull || s.PlayerLayout)
         {
-            // A new frame size (a Reset): AC may size its view to it by itself, so the wait starts over.
-            s.FrameW = frameW;
-            s.FrameH = frameH;
-            s.Tries = 0;
-            s.GaveUp = false;
-            s.ShortSinceMs = nowMs;
-            return Step.Wait;
+            s.ShortSinceMs = -1;
+            if (s.LeftAlone) return Step.Wait;
+            s.LeftAlone = true;
+            return Step.PlayersLayout;
         }
         if (s.GaveUp) return Step.Wait;
         if (s.ShortSinceMs < 0)

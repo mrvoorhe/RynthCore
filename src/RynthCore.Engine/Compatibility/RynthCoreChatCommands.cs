@@ -426,8 +426,8 @@ internal static class RynthCoreChatCommands
         }
 
         // /rc dashboard [classic|modern|tab <name>] : the RynthAi dashboard's look (the title bar buttons and
-        // Settings > Interface), and the Classic look's tab (main, monsters, gear, buffs, route, loot, meta,
-        // tuning); either opens the dashboard. No argument: says which look is on.
+        // Settings > Interface), and the Classic look's tab (options, profiles, vitals, monsters, items,
+        // consumables, buffs, route, meta, loot, advanced; loot and advanced turn Advanced Options on); either opens the dashboard. No argument: says which look is on.
         if (IsVerb(sub, "dashboard", out string dashArgs))
         {
             DashboardCommand(dashArgs.Trim());
@@ -1503,6 +1503,8 @@ internal static class RynthCoreChatCommands
             int i = ChatCommandReplies.ClassicTab(tab);
             if (i < 0) { Fail(usage); return; }
             UI.RynthAiDashboardState.SetClassicTab(i);
+            if (i >= UI.RynthAiDashboardState.ClassicTabKeys.Length - UI.RynthAiDashboardState.ClassicAdvancedTabs)
+                UI.RynthAiDashboardState.SetClassicAdvanced(true);
             ImGuiBackend.Panels.RynthAiFace.SwitchLook(classic: true);
             classic = true;
             tabName = ChatCommandReplies.ClassicTabNames[i];

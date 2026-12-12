@@ -61,10 +61,17 @@ internal static class GameViewFit
                 RynthLog.Info($"GameViewFit: AC's 3D view is now {viewW}x{viewH} in the {frameW}x{frameH} frame.");
             }
 
+            // No measurement in the world (no viewport yet): say nothing about full or short.
+            if (inWorld && !busy && !measured) return;
+
             switch (GameViewFitPolicy.Next(State, now, inWorld, busy, isShort, frameW, frameH))
             {
                 case GameViewFitPolicy.Step.Fit:
                     Fit(viewW, viewH, frameW, frameH);
+                    break;
+                case GameViewFitPolicy.Step.PlayersLayout:
+                    RynthLog.Info($"GameViewFit: AC's 3D view went to {viewW}x{viewH} in the {frameW}x{frameH} frame after it was full " +
+                                  "(or after the player's own @loadui): the player's layout, left alone.");
                     break;
                 case GameViewFitPolicy.Step.GiveUp:
                     RynthLog.Warn($"GameViewFit: AC's 3D view is still {viewW}x{viewH} in a {frameW}x{frameH} frame " +
@@ -79,6 +86,14 @@ internal static class GameViewFit
             _loggedFailure = true;
             RynthLog.Warn($"GameViewFit: {ex.GetType().Name}: {ex.Message} (logged once)");
         }
+    }
+
+    /// <summary>Outgoing chat (AC's main thread): the player's own @loadui makes the next view size theirs.</summary>
+    public static void OnOutgoingChat(string? line)
+    {
+        if (!GameViewFitPolicy.IsPlayerLayoutLoad(line)) return;
+        GameViewFitPolicy.PlayerLoadedLayout(State);
+        RynthLog.Info("GameViewFit: the player loaded their own screen layout; its 3D view size is left alone.");
     }
 
     private static void Fit(int viewW, int viewH, int frameW, int frameH)

@@ -1954,10 +1954,18 @@ public readonly unsafe struct RynthCoreHost
     public bool HasPlayerPick => _api.Version >= 100 && _api.GetPlayerPickFn != IntPtr.Zero;
 
     /// <summary>
+    /// v101: <see cref="GetPlayerPick"/> reports <see cref="RynthPickKind.Hotkey"/>, the player's "Appraise the selected /
+    /// hovered object" hotkey (Settings > Hotkeys). Before v101 the key doesn't exist, so a plugin shouldn't send the
+    /// player to it there.
+    /// </summary>
+    public bool HasAppraiseHotkey => _api.Version >= 101 && HasPlayerPick;
+
+    /// <summary>
     /// v100: the player's last pick: <see cref="RynthPickKind.Selected"/>, a selection of their own (a click in
     /// the world or a pack, the selection keys, a click on a radar dot or nameplate; never a select through this
-    /// API, so never a bot's), or <see cref="RynthPickKind.MiddleClick"/>, a middle-click on the 3D view (the
-    /// object under the cursor; the selection does not change). Returns the pick's sequence number, which grows
+    /// API, so never a bot's), <see cref="RynthPickKind.MiddleClick"/>, a middle-click on the 3D view (the
+    /// object under the cursor; the selection does not change), or <see cref="RynthPickKind.Hotkey"/>, the
+    /// player's Appraise hotkey (the object under the mouse, else the selection; v101+, see HasAppraiseHotkey). Returns the pick's sequence number, which grows
     /// with every pick (the same object again too): compare it with the last one seen. 0 = no pick yet (or an
     /// engine before v100). Any thread.
     /// </summary>

@@ -51,13 +51,18 @@ internal sealed class SettingsRows
     // the frame the dropdown opens.
     private string _comboSearch = string.Empty;
     private bool _comboFocusSearch;
+    // Keyboard picking in the search box (Up / Down / Enter / Escape, SearchPick): the highlighted entry, the
+    // search it was last kept for, and "scroll it into view" after a key.
+    private int _comboHighlight = -1;
+    private string _comboHighlightFor = string.Empty;
+    private bool _comboScroll;
+    private readonly List<int> _comboMatches = new();
 
     /// <summary>A dropdown with at least this many entries gets a search box at the top.</summary>
     internal const int ComboSearchMinItems = 8;
 
     /// <summary>The dropdown search: <paramref name="item"/> contains <paramref name="query"/>, ignoring case (an empty query matches all).</summary>
-    internal static bool ComboMatch(string item, string query) =>
-        query.Length == 0 || item.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase);
+    internal static bool ComboMatch(string item, string query) => SearchPick.Matches(item, query);
 
     /// <summary>The first entry the search matches (what Enter picks), else -1.</summary>
     internal static int FirstComboMatch(string[] items, string query)
@@ -499,6 +504,9 @@ internal sealed class SettingsRows
             ImGuiNET.ImGui.OpenPopup("##combo_list");
             _comboSearch = string.Empty;
             _comboFocusSearch = true;
+            _comboHighlight = current;
+            _comboHighlightFor = string.Empty;
+            _comboScroll = true;
         }
         bool hot = ImGuiNET.ImGui.IsItemHovered();
         Tooltip(row);
@@ -527,22 +535,29 @@ internal sealed class SettingsRows
         ImGuiNET.ImGui.PopStyleColor(2);
         if (open)
         {
-            bool pickFirst = false;
             if (search)
             {
                 if (_comboFocusSearch) { ImGuiNET.ImGui.SetKeyboardFocusHere(); _comboFocusSearch = false; }
                 ImGuiNET.ImGui.SetNextItemWidth(-1);
-                pickFirst = ImGuiNET.ImGui.InputTextWithHint("##combo_search", "Search...", ref _comboSearch, 64u,
-                    ImGuiInputTextFlags.EnterReturnsTrue);
-                if (ImGuiNET.ImGui.IsItemHovered()) ImGuiNET.ImGui.SetTooltip("Type to filter the list. Enter picks the first match.");
-            }
-            if (pickFirst)
-            {
-                int first = FirstComboMatch(items, _comboSearch);
-                if (first >= 0)
+                ImGuiNET.ImGui.InputTextWithHint("##combo_search", "Search...", ref _comboSearch, 64u);
+                if (ImGuiNET.ImGui.IsItemHovered()) ImGuiNET.ImGui.SetTooltip("Type to filter the list. Up / Down move, Enter picks (the first match if none is lit), Esc closes.");
+                SearchKey key = FaceKit.ReadSearchKey();
+                SearchPick.Filter(items, _comboSearch, _comboMatches);
+                if (_comboSearch != _comboHighlightFor)
                 {
-                    Changed(row, first);
+                    _comboHighlightFor = _comboSearch;
+                    _comboHighlight = SearchPick.Keep(_comboMatches, _comboHighlight);
+                }
+                var (hl, pick, close) = SearchPick.Apply(key, _comboMatches, _comboHighlight);
+                if (hl != _comboHighlight) { _comboHighlight = hl; _comboScroll = true; }
+                if (pick >= 0) Changed(row, pick);
+                if (pick >= 0 || close)
+                {
                     ImGuiNET.ImGui.CloseCurrentPopup();
+                    ImGuiNET.ImGui.EndPopup();
+                    ImGuiNET.ImGui.SetCursorScreenPos(new Vector2(p.X, p.Y + 22));
+                    ImGuiNET.ImGui.Dummy(new Vector2(0, 2));
+                    return;
                 }
             }
             ImGuiNET.ImGui.BeginChild("##combo_items", new Vector2(0, listH), ImGuiChildFlags.None,
@@ -557,10 +572,13 @@ internal sealed class SettingsRows
                 Vector2 ip = ImGuiNET.ImGui.GetCursorScreenPos();
                 bool picked = ImGuiNET.ImGui.InvisibleButton("##item", new Vector2(iw, 20));
                 bool ih = ImGuiNET.ImGui.IsItemHovered();
+                bool lit = search && i == _comboHighlight;
+                if (lit && _comboScroll) { _comboScroll = false; FaceKit.ScrollHighlightIntoView(); }
+                if (ih && search && ImGuiNET.ImGui.GetIO().MouseDelta != Vector2.Zero) _comboHighlight = i;   // the mouse moves the highlight too
                 ImGuiNET.ImGui.PopID();
                 bool sel = i == current;
-                pdl.AddRectFilled(ip, ip + new Vector2(iw, 20), sel ? TabActive : ih ? Lighten(BtnFill) : BtnFill);
-                pdl.AddRect(ip, ip + new Vector2(iw, 20), BtnBord);
+                pdl.AddRectFilled(ip, ip + new Vector2(iw, 20), sel ? TabActive : ih || lit ? Lighten(BtnFill) : BtnFill);
+                pdl.AddRect(ip, ip + new Vector2(iw, 20), lit ? Teal : BtnBord);
                 pdl.PushClipRect(ip, ip + new Vector2(iw - 2, 20), true);
                 pdl.AddText(f10, f10.FontSize, ip + new Vector2(6, (20 - f10.FontSize) * 0.5f), sel ? Teal : TextDim, items[i]);
                 pdl.PopClipRect();

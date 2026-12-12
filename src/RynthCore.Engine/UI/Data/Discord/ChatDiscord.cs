@@ -374,7 +374,7 @@ internal static class ChatDiscord
             {
                 DiscordRoute route = routes[i];
                 if (!route.Enabled || !route.HasSecret) continue;
-                if (!ChatDiscordLogic.Wants(route, parts.Speech, ShowsIn, out string label)) continue;
+                if (!ChatDiscordLogic.Takes(route, parts, me, ShowsIn, out string label)) continue;
                 if (!DiscordFormat.MatchesKeywords(parts.Haystack, keywords[i])) continue;
 
                 DiscordRouteQueue q = State(route);

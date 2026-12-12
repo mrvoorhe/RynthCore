@@ -291,6 +291,12 @@ internal partial class MainWindow : Window
             _settings.AutoUpdatePlugins = AutoUpdatePluginsCheckBox.IsChecked == true;
             SaveSettings();
         };
+        AutoUpdateNavDataCheckBox.IsChecked = _settings.AutoUpdateNavData;
+        AutoUpdateNavDataCheckBox.IsCheckedChanged += (_, _) =>
+        {
+            _settings.AutoUpdateNavData = AutoUpdateNavDataCheckBox.IsChecked == true;
+            SaveSettings();
+        };
         UsageStatsWhatText.Text = UsageStatsDialog.WhatIsSent;
         UsageStatsNeverText.Text = UsageStatsDialog.NeverSent;
         UsageStatsStopText.Text = UsageStatsDialog.HowToStop;
@@ -3127,9 +3133,12 @@ internal partial class MainWindow : Window
             if (_updateCheck.HoldEnded)
                 EndRollbackHold($"RynthCore {_updateCheck.Manifest.Version} is out: updates are back on after the rollback.");
             // After Roll back, the release the player left isn't installed again by itself (RynthUpdater.Rollback.cs).
-            if (_settings.AutoUpdatePlugins && !_updateCheck.Held && (_updateCheck.PluginsToUpdate.Any() || _updateCheck.Companions.Count > 0
-                                                || (_updateCheck.NavDataUpdateAvailable && !_navDataCancelledThisSession)))
-                await ApplyPluginUpdatesAsync(automatic: true);
+            // The map has its own setting: it can update by itself while plugins wait for the button.
+            AutoUpdatePolicy.Plan auto = AutoUpdatePolicy.Decide(_settings.AutoUpdatePlugins, _settings.AutoUpdateNavData, _updateCheck.Held,
+                _updateCheck.PluginsToUpdate.Any() || _updateCheck.Companions.Count > 0,
+                _updateCheck.NavDataUpdateAvailable, _navDataCancelledThisSession);
+            if (auto.Any)
+                await ApplyPluginUpdatesAsync(automatic: true, plugins: auto.Plugins, navData: auto.NavData);
             SendUsageReportIfDue();   // opt-in only, at most once a day, never awaited
         }
         catch (Exception ex)
@@ -3509,32 +3518,36 @@ internal partial class MainWindow : Window
     /// <summary>
     /// Plugin updates, companions and the RynthNav map, under one progress display. Cancel stops
     /// the download in progress; what finished before it stays finished, nothing is half-installed.
+    /// An automatic run passes what AutoUpdatePolicy allowed (the map alone, say); the button installs all.
     /// </summary>
-    private async Task ApplyPluginUpdatesAsync(bool automatic)
+    private async Task ApplyPluginUpdatesAsync(bool automatic, bool plugins = true, bool navData = true)
     {
         if (!automatic) _navDataCancelledThisSession = false;
         try
         {
             await RunDownloadAsync(async (progress, ct) =>
             {
-                foreach (string done in await _updater.UpdatePluginsAsync(_updateCheck!, progress, ct))
+                if (plugins)
                 {
-                    _pluginsUpdatedThisSession.Add(done);
-                    AppendActivity($"Plugin updated: {done}. Running clients keep their version; it loads the next time AC starts.");
+                    foreach (string done in await _updater.UpdatePluginsAsync(_updateCheck!, progress, ct))
+                    {
+                        _pluginsUpdatedThisSession.Add(done);
+                        AppendActivity($"Plugin updated: {done}. Running clients keep their version; it loads the next time AC starts.");
+                    }
+                    // Plugins split out of one the player has (RynthLua from RynthAi): installed and added.
+                    bool added = false;
+                    foreach (var c in await _updater.InstallCompanionsAsync(_updateCheck!, progress, ct))
+                    {
+                        added |= PluginListEdits.Add(_pluginDllPaths, c.Path);
+                        _pluginsUpdatedThisSession.Add($"{c.Entry.Name} (new)");
+                        AppendActivity($"Plugin added: {c.Entry.Name} ({c.Reason}), {c.Path}. It loads the next time AC starts.");
+                    }
+                    if (added) SavePluginDllPaths();
                 }
-                // Plugins split out of one the player has (RynthLua from RynthAi): installed and added.
-                bool added = false;
-                foreach (var c in await _updater.InstallCompanionsAsync(_updateCheck!, progress, ct))
-                {
-                    added |= PluginListEdits.Add(_pluginDllPaths, c.Path);
-                    _pluginsUpdatedThisSession.Add($"{c.Entry.Name} (new)");
-                    AppendActivity($"Plugin added: {c.Entry.Name} ({c.Reason}), {c.Path}. It loads the next time AC starts.");
-                }
-                if (added) SavePluginDllPaths();
                 // RynthNav's map (only with RynthNav in the plugin list). Separate from the
                 // plugins: a failure here (disk space, a client holding the folder) leaves the plugin
                 // updates done and is reported on its own.
-                if (_updateCheck!.NavDataUpdateAvailable && !(automatic && _navDataCancelledThisSession))
+                if (navData && _updateCheck!.NavDataUpdateAvailable && !(automatic && _navDataCancelledThisSession))
                 {
                     try
                     {

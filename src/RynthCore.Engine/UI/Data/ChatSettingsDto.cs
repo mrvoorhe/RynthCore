@@ -76,6 +76,10 @@ internal sealed class RynthChatSettingsDto
     [JsonPropertyName("tabsAcross")]      public bool?  TabsAcross      { get; set; }
     // 2026-11-28: the chat windows in Minimal mode (ChatMinimal: "Chat", "Chat 2".."Chat 7"); absent while none is.
     [JsonPropertyName("minimalWindows")]  public string[]? MinimalWindows { get; set; }
+    // 2026-12-11: damage lines shortened and coloured by element in the chat window (ChatCompact); absent while off.
+    [JsonPropertyName("compactCombat")]   public bool?  CompactCombat   { get; set; }
+    // 2026-12-11: a line again within seconds folds into its earlier copy with a count (ChatRepeats); absent while on.
+    [JsonPropertyName("collapseRepeats")] public bool?  CollapseRepeats { get; set; }
     [JsonPropertyName("customTabs")]      public string[]? CustomTabs   { get; set; }
     [JsonPropertyName("filters")]         public RynthChatFilterDto[]? Filters { get; set; }
     /// <summary>Standard filters' user state (RynthChatPresets); absent while none was changed.</summary>

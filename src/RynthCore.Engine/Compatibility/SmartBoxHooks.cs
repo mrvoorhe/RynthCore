@@ -490,23 +490,23 @@ internal static class SmartBoxHooks
     private static readonly object _weenieErrorLock = new();
     private static int _weenieErrorSeq;
     private static uint _weenieErrorCode, _weenieErrorEvent, _weenieErrorObject;
-    private static int _weenieErrorLogCount;
+    private static readonly WeenieErrorLogGate _weenieErrorLog = new();
 
     private static void RecordWeenieError(uint eventType, uint code, uint objectId)
     {
-        int seq;
+        int seq, skipped;
+        bool log;
         lock (_weenieErrorLock)
         {
             seq = ++_weenieErrorSeq;
             _weenieErrorCode = code;
             _weenieErrorEvent = eventType;
             _weenieErrorObject = objectId;
+            log = _weenieErrorLog.ShouldLog(eventType, Environment.TickCount64, out skipped);
         }
-        if (_weenieErrorLogCount < 25)
-        {
-            _weenieErrorLogCount++;
-            RynthLog.Compat($"WeenieError seq={seq} evt=0x{eventType:X3} err=0x{code:X4} obj=0x{objectId:X8}");
-        }
+        if (log)
+            RynthLog.Compat($"WeenieError seq={seq} evt=0x{eventType:X3} err=0x{code:X4} obj=0x{objectId:X8}"
+                            + (skipped > 0 ? $" ({skipped} more since the last line)" : ""));
     }
 
     /// <summary>

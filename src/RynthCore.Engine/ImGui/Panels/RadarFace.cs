@@ -266,6 +266,7 @@ internal sealed class RadarFace : IImGuiPanel
                 RadarSettingsStore.RotateWithPlayer = !RadarSettingsStore.RotateWithPlayer;
                 RadarSettingsStore.Save();
             }
+            ImGuiNET.ImGui.SetItemTooltip(RotateTip);
             ImGuiPanelHost.TextSizeMenu(Title);
             ImGuiNET.ImGui.Separator();
             if (ImGuiNET.ImGui.MenuItem("Close"))
@@ -881,6 +882,7 @@ internal sealed class RadarFace : IImGuiPanel
 
             bool changed = false;
             changed |= Check("Rotate with player", ref RadarSettingsStore.RotateWithPlayer);
+            if (ImGuiNET.ImGui.IsItemHovered()) ImGuiNET.ImGui.SetTooltip(RotateTip);
             changed |= Check("Show gold rim", ref RadarSettingsStore.ShowGoldRim);
             changed |= Check("Round radar", ref RadarSettingsStore.RoundRadar);
             if (ImGuiNET.ImGui.IsItemHovered())
@@ -943,6 +945,11 @@ internal sealed class RadarFace : IImGuiPanel
         }
         ImGuiNET.ImGui.End();
     }
+
+    // 2026-12-11 Discord question ("toggle map/radar to turn with you versus north-up?"): the option was
+    // there but easy to miss, so both places that switch it say what it does.
+    private const string RotateTip = "On: the radar turns so the way you face is up, and N moves round the rim.\n"
+        + "Off: north up (the default). Also in the right-click menu.";
 
     private static bool Check(string label, ref bool value) => ImGuiNET.ImGui.Checkbox(label, ref value);
 

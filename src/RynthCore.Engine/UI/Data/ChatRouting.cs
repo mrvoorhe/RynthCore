@@ -71,6 +71,13 @@ internal sealed class ChatLine
     /// <summary>Text a player typed (ChatPlayerText): shown under Channels too, and kept for
     /// "Player chat history" (ChatHistory.MergeKeep). Worked out once here.</summary>
     public bool IsPlayerChat { get; }
+    /// <summary>When the pump took it in (Environment.TickCount64); 0 when not from the pump.</summary>
+    public long ArrivedMs { get; init; }
+    /// <summary>How many times the line came in a row (ChatRepeats: "Collapse repeated lines"); 1 for most.
+    /// Set by the pump before the line is published, never after.</summary>
+    public int Repeat { get; internal set; } = 1;
+    /// <summary>The chat window's own cache for the line (ChatDisplay: its compact form); nothing else reads it.</summary>
+    internal object? DisplayCache;
 
     private ChatRoute _route = ChatRoute.Default;
 

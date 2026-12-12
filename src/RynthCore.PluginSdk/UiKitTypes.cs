@@ -88,6 +88,12 @@ public enum RynthPickKind : uint
     Selected = 1,
     /// <summary>A middle-click on the 3D view: the object under the cursor; the selection is unchanged.</summary>
     MiddleClick = 2,
+    /// <summary>
+    /// The player's "Appraise the selected / hovered object" hotkey (Settings > Hotkeys; API v101,
+    /// RynthCoreHost.HasAppraiseHotkey): the object under the mouse, else the selection; the selection is unchanged.
+    /// An older engine never reports it.
+    /// </summary>
+    Hotkey = 3,
 }
 
 public enum RynthShortcutOp

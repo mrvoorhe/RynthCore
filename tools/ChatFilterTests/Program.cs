@@ -82,6 +82,8 @@ internal static partial class Program
         PlayerChatViewDrops();
         PlayerChatSettings();
         NpcTells();
+        CompactCombatLines();
+        CollapseRepeatedLines();
 
         Console.WriteLine();
         Console.WriteLine($"{_checks - _failed}/{_checks} checks passed.");

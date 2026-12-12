@@ -523,6 +523,23 @@ internal sealed class ChatFace : IImGuiPanel
             ChatModel.ShowTimestamps = ts;
             ChatModel.SaveSettings();
         }
+        bool fold = ChatModel.CollapseRepeats;
+        if (ImGuiNET.ImGui.Checkbox("Collapse repeated lines", ref fold))
+        {
+            ChatModel.CollapseRepeats = fold;
+            ChatModel.SaveSettings();
+        }
+        ImGuiNET.ImGui.SetItemTooltip("A line that comes again within 10 seconds (\"You're too busy!\", \"Your spell fizzled.\")\n" +
+            "replaces its earlier copy with a ×N count and a short flash, instead of piling up.\n" +
+            "Never player chat. The chat log and the Discord relay still get every line; so do plugins and metas.\n" +
+            "Applies to lines from now on.");
+        bool compact = ChatModel.CompactCombat;
+        if (ImGuiNET.ImGui.Checkbox("Compact combat lines", ref compact))
+            ChatModel.SetCompactCombat(compact);
+        ImGuiNET.ImGui.SetItemTooltip("Damage lines shortened, the number and element in the element's colour:\n" +
+            "\"You eradicate Drudge for 120 points with Incantation of Flame Bolt.\" shows as \"→ Drudge 120 (Flame Bolt)\",\n" +
+            "\"Drudge slashes your arm for 12 points of fire damage!\" as \"← Drudge 12 fire\".\n" +
+            "Only how this chat shows them: rules, the chat log, Copy line, plugins and metas keep the game's line.");
         bool auto = ChatModel.AutoScroll;
         if (ImGuiNET.ImGui.Checkbox("Auto-scroll", ref auto))
         {

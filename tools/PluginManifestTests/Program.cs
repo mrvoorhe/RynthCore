@@ -62,6 +62,7 @@ internal static class Program
             Run(nameof(WebPanelFieldsAppended), WebPanelFieldsAppended);
             Run(nameof(CameraFieldAppended), CameraFieldAppended);
             Run(nameof(PlayerPickFieldsAppended), PlayerPickFieldsAppended);
+            Run(nameof(AppraiseHotkeyNeedsV101), AppraiseHotkeyNeedsV101);
             Run(nameof(WebPanelStructsMatch), WebPanelStructsMatch);
             Run(nameof(WebPanelCodesMatch), WebPanelCodesMatch);
             Run(nameof(HasWebPanel_FalseOnOldOrPartialTable), HasWebPanel_FalseOnOldOrPartialTable);
@@ -640,6 +641,19 @@ internal static class Program
         }
         Eq(typeof(RynthCore.Engine.Plugins.RynthCoreAPI).GetFields().Select(f => f.Name).Last(), "GetCreatureAttributesFn", "engine table ends with GetCreatureAttributesFn");
         Eq(typeof(RynthCore.PluginSdk.RynthCoreApiNative).GetFields().Select(f => f.Name).Last(), "GetCreatureAttributesFn", "SDK table ends with GetCreatureAttributesFn");
+    }
+
+    // v101: no table change; GetPlayerPick's kind 3 (the Appraise hotkey) exists from v101 only.
+    private static void AppraiseHotkeyNeedsV101()
+    {
+        IntPtr x = (IntPtr)1;
+        RynthCoreHost Host(uint version, IntPtr pick) => new RynthCoreHost(new RynthCoreApiNative { Version = version, GetPlayerPickFn = pick });
+        Check(Host(100, x).HasPlayerPick, "v100: picks");
+        Check(!Host(100, x).HasAppraiseHotkey, "v100: no Appraise hotkey");
+        Check(Host(101, x).HasAppraiseHotkey, "v101: the Appraise hotkey");
+        Check(!Host(101, IntPtr.Zero).HasAppraiseHotkey, "v101 without GetPlayerPick: none");
+        Eq(PluginContractVersion.AppraiseHotkey, 101u, "AppraiseHotkey is 101");
+        Eq((uint)RynthPickKind.Hotkey, 3u, "kind 3 (ABI)");
     }
 
     private static void StructMirror(Type engine, Type sdk, int size)

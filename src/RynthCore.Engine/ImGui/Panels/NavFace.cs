@@ -96,6 +96,12 @@ internal sealed class NavFace : IImGuiPanel
     private string _chatOriginal = string.Empty;
     private readonly byte[] _newChat = new byte[256];    // the new chat step being typed
     private readonly byte[] _fileFilter = new byte[64];
+    // Keyboard picking in "Find a nav" (Up / Down / Enter / Escape, SearchPick; a 2026-12 Discord request):
+    // the highlighted nav file, the search it was last kept for, and "scroll it into view" after a key.
+    private int _fileHighlight = -1;
+    private string _fileHighlightFor = string.Empty;
+    private bool _fileScroll;
+    private readonly List<int> _fileMatches = new();
     private readonly byte[] _saveName = new byte[128];
     private bool _saveAsOpen;
     private readonly byte[] _jumpDeg = new byte[16];
@@ -128,7 +134,9 @@ internal sealed class NavFace : IImGuiPanel
     private float _cardPct;
     private int _cardKey;
 
-    private static readonly string[] RowMenu = { "Go here next", "Move to me", "Move up", "Move down", "Duplicate", "Delete" };
+    // "Insert point above / below": a waypoint where you stand, before / after the clicked step (the old panel's
+    // "Insert: Above / Below", which the 2026-11-29 redesign left only under More; a 2026-12 Discord request).
+    private static readonly string[] RowMenu = { "Go here next", "Insert point above", "Insert point below", "Move to me", "Move up", "Move down", "Duplicate", "Delete" };
     private static readonly double[] WaitSeconds = { 1, 3, 5, 10, 15, 30, 60 };
     private static readonly string[] WaitLabels = Array.ConvertAll(WaitSeconds, s => $"{s:0} s");
     private static readonly double[] TidyYards = { 0.5, 1, 2, 3, 5 };
@@ -1123,7 +1131,7 @@ internal sealed class NavFace : IImGuiPanel
 
     private string PlaceHint()
     {
-        if (!HasSelection || _multi.Count > 1) return "New steps go at the end. Click a step to add after it.";
+        if (!HasSelection || _multi.Count > 1) return "New steps go at the end. Click a step to add after it, right-click it to insert above / below.";
         return _place switch
         {
             Place.Before => $"New steps go before step {_selected}.",
@@ -1150,6 +1158,21 @@ internal sealed class NavFace : IImGuiPanel
             _pendingBump = true;
             _countBeforeAdd = _data.Points.Count;
         }
+        UiSources.Nav.RequestRefresh();
+    }
+
+    /// <summary>
+    /// A waypoint where the player stands, just above (before) or below (after) step <paramref name="row"/>: the
+    /// plugin's addWaypoint with AddMode 1 / 2, saved like every other add. The row stays selected after "above"
+    /// (it moves down one); after "below" the new point is selected, so the next insert goes after it.
+    /// </summary>
+    private void InsertPointAt(int row, bool above)
+    {
+        if (row < 0 || row >= _data.Points.Count) return;
+        SelectOnly(row);
+        NavCommands.Send(new NavCmd { Cmd = "addWaypoint", AddMode = above ? 1 : 2, InsertAt = row });
+        _pendingBump = true;
+        _countBeforeAdd = _data.Points.Count;
         UiSources.Nav.RequestRefresh();
     }
 
@@ -1388,7 +1411,13 @@ internal sealed class NavFace : IImGuiPanel
             _clearAsk = false;
             _saveAsOpen = false;
             if (_menu == Menu.Chat) Array.Clear(_newChat);
-            if (_menu == Menu.File) Array.Clear(_fileFilter);
+            if (_menu == Menu.File)
+            {
+                Array.Clear(_fileFilter);
+                _fileHighlight = Array.IndexOf(_navFiles, _data.ActiveNavName);   // starts on the loaded nav
+                _fileHighlightFor = string.Empty;
+                _fileScroll = _fileHighlight >= 0;
+            }
             Gui.OpenPopup(MenuId(_menu));
         }
         if (_menu == Menu.None) return false;
@@ -1444,12 +1473,30 @@ internal sealed class NavFace : IImGuiPanel
         Vector2 p = Gui.GetCursorScreenPos();
         if (_menuFocus) Gui.SetKeyboardFocusHere(0);
         TextBox("##nav_find", _fileFilter, p, iw, "Find a nav", out bool findActive, ImGuiInputTextFlags.None, _btnH);
+        if (Gui.IsItemHovered()) SafeImGui.SetTooltip("Type part of a nav's name. Up / Down move, Enter loads, Esc closes.");
+        SearchKey key = ReadSearchKey();
         typing |= findActive;
         Next(p, _btnH + 4);
         string filter = Utf8(_fileFilter).Trim();
 
-        int shown = 0;
-        foreach (string f in _navFiles) if (filter.Length == 0 || f.Contains(filter, StringComparison.OrdinalIgnoreCase)) shown++;
+        SearchPick.Filter(_navFiles, filter, _fileMatches);
+        if (filter != _fileHighlightFor)
+        {
+            _fileHighlightFor = filter;
+            _fileHighlight = SearchPick.Keep(_fileMatches, _fileHighlight);
+        }
+        var (hl, pick, close) = SearchPick.Apply(key, _fileMatches, _fileHighlight);
+        if (hl != _fileHighlight) { _fileHighlight = hl; _fileScroll = true; }
+        if (pick >= 0)
+        {
+            NavCommands.Send(new NavCmd { Cmd = "loadNav", NavName = _navFiles[pick] });
+            ClearSelection();
+            Close();
+            return typing;
+        }
+        if (close) { Close(); return typing; }
+
+        int shown = _fileMatches.Count;
         float rh = _rowH - 4;
         float listH = Math.Min(Math.Max(1, shown) * (rh + 1) + 4, 240);
         Gui.PushStyleColor(ImGuiCol.ChildBg, PanelBg);
@@ -1461,14 +1508,18 @@ internal sealed class NavFace : IImGuiPanel
         for (int i = 0; i < _navFiles.Length; i++)
         {
             string f = _navFiles[i];
-            if (filter.Length > 0 && !f.Contains(filter, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!SearchPick.Matches(f, filter)) continue;
             Vector2 rp = Gui.GetCursorScreenPos();
             bool cur = f == _data.ActiveNavName;
             Gui.PushID(i);
             bool click = Gui.InvisibleButton("##f", new Vector2(cw, rh));
             bool hot = Gui.IsItemHovered();
+            bool lit = i == _fileHighlight;
+            if (lit && _fileScroll) { _fileScroll = false; ScrollHighlightIntoView(); }
+            if (hot && Gui.GetIO().MouseDelta != Vector2.Zero) _fileHighlight = i;   // the mouse moves the highlight too
             Gui.PopID();
-            cdl.AddRectFilled(rp, rp + new Vector2(cw, rh), cur ? Selected : hot ? Lighten(PanelBg) : PanelBg);
+            cdl.AddRectFilled(rp, rp + new Vector2(cw, rh), cur ? Selected : hot || lit ? Lighten(PanelBg) : PanelBg);
+            if (lit) cdl.AddRect(rp, rp + new Vector2(cw, rh), Teal);
             if (cur) PhosphorIcons.DrawCentered(cdl, ImGuiFonts.Get(UiFont.Ui11), PhosphorIcons.Check, new Vector2(rp.X + 2, rp.Y), new Vector2(_fh, rh), Teal);
             cdl.AddText(new Vector2(rp.X + _fh + 6, rp.Y + (rh - _fh) * 0.5f), cur ? Teal : Text, f);
             if (click)
@@ -1965,11 +2016,13 @@ internal sealed class NavFace : IImGuiPanel
         switch (item)
         {
             case 0: if (_selected >= 0) SetActive(_selected); break;
-            case 1: if (_selected >= 0) NavCommands.Send(new NavCmd { Cmd = "movePointHere", Index = _selected }); break;
-            case 2: MoveSelected(-1); break;
-            case 3: MoveSelected(+1); break;
-            case 4: DuplicateSelected(); break;
-            case 5: DeleteSelected(); break;
+            case 1: InsertPointAt(_selected, above: true); break;
+            case 2: InsertPointAt(_selected, above: false); break;
+            case 3: if (_selected >= 0) NavCommands.Send(new NavCmd { Cmd = "movePointHere", Index = _selected }); break;
+            case 4: MoveSelected(-1); break;
+            case 5: MoveSelected(+1); break;
+            case 6: DuplicateSelected(); break;
+            case 7: DeleteSelected(); break;
         }
     }
 

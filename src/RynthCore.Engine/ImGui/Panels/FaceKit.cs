@@ -12,7 +12,9 @@
 using System;
 using System.Numerics;
 using System.Text;
+using System.Collections.Generic;
 using ImGuiNET;
+using RynthCore.Engine.UI.Data;
 
 namespace RynthCore.Engine.ImGuiBackend.Panels;
 
@@ -217,6 +219,31 @@ internal static class FaceKit
         return result;
     }
 
+    // ── Dropdown search keys ─────────────────────────────────────────────
+
+    /// <summary>
+    /// The list key pressed in a dropdown's search box: call right after drawing the box (it must be the last item).
+    /// Up / Down / Enter / Escape count while the box has the keyboard, and on the frame Enter or Escape lets it go
+    /// (ImGui deactivates a one-line box on either). What they do is <see cref="SearchPick.Apply"/>.
+    /// </summary>
+    public static SearchKey ReadSearchKey()
+    {
+        if (!ImGuiNET.ImGui.IsItemActive() && !ImGuiNET.ImGui.IsItemDeactivated()) return SearchKey.None;
+        if (ImGuiNET.ImGui.IsKeyPressed(ImGuiKey.Escape)) return SearchKey.Escape;
+        if (ImGuiNET.ImGui.IsKeyPressed(ImGuiKey.Enter) || ImGuiNET.ImGui.IsKeyPressed(ImGuiKey.KeypadEnter)) return SearchKey.Enter;
+        if (ImGuiNET.ImGui.IsKeyPressed(ImGuiKey.UpArrow)) return SearchKey.Up;
+        if (ImGuiNET.ImGui.IsKeyPressed(ImGuiKey.DownArrow)) return SearchKey.Down;
+        return SearchKey.None;
+    }
+
+    /// <summary>After drawing the highlighted row: scrolls it into view when the keys moved to it and it is (partly) out of sight.</summary>
+    public static void ScrollHighlightIntoView()
+    {
+        float top = ImGuiNET.ImGui.GetWindowPos().Y, bottom = top + ImGuiNET.ImGui.GetWindowHeight();
+        if (ImGuiNET.ImGui.GetItemRectMin().Y < top || ImGuiNET.ImGui.GetItemRectMax().Y > bottom)
+            ImGuiNET.ImGui.SetScrollHereY(0.5f);
+    }
+
     // ── Picker ───────────────────────────────────────────────────────────
 
     /// <summary>
@@ -242,6 +269,12 @@ internal static class FaceKit
         private float _width = 220;
         private bool _openRequested;
         private bool _focusFilter;
+        // Keyboard picking in the filter box (Up / Down / Enter / Escape, SearchPick): the highlighted item
+        // (an index into _items), the filter it was last kept for, and "scroll it into view" after a key.
+        private int _highlight = -1;
+        private string _highlightFor = string.Empty;
+        private bool _scrollToHighlight;
+        private readonly List<int> _matches = new();
 
         public Picker(string popupId) => _popupId = popupId;
 
@@ -255,6 +288,9 @@ internal static class FaceKit
             _openRequested = items.Length > 0;
             _filter[0] = 0;          // clear the previous open's filter
             _focusFilter = items.Length >= FilterAt;
+            _highlight = selected >= 0 && selected < items.Length ? selected : -1;
+            _highlightFor = string.Empty;
+            _scrollToHighlight = _highlight >= 0;
         }
 
         public void Draw()
@@ -300,8 +336,27 @@ internal static class FaceKit
                 }
                 TextBox("##pick_filter", _filter, fp, ImGuiNET.ImGui.GetContentRegionAvail().X, "Type to filter...", out _,
                     ImGuiInputTextFlags.None, FilterH);
+                if (ImGuiNET.ImGui.IsItemHovered()) ImGuiNET.ImGui.SetTooltip("Type to filter. Up / Down move, Enter picks, Esc closes.");
+                SearchKey key = ReadSearchKey();
                 ImGuiNET.ImGui.SetCursorScreenPos(new Vector2(fp.X, fp.Y + FilterH + 2));
                 filterText = Utf8(_filter);
+
+                SearchPick.Filter(_items, filterText, _matches);
+                if (filterText != _highlightFor)
+                {
+                    _highlightFor = filterText;
+                    _highlight = SearchPick.Keep(_matches, _highlight);
+                }
+                var (hl, pick, close) = SearchPick.Apply(key, _matches, _highlight);
+                if (hl != _highlight) { _highlight = hl; _scrollToHighlight = true; }
+                if (close || pick >= 0)
+                {
+                    Action<int>? act = _onPick;
+                    ImGuiNET.ImGui.CloseCurrentPopup();
+                    ImGuiNET.ImGui.EndPopup();
+                    if (pick >= 0) act?.Invoke(pick);
+                    return;
+                }
             }
 
             var dl = ImGuiNET.ImGui.GetWindowDrawList();
@@ -313,10 +368,13 @@ internal static class FaceKit
                 Vector2 ip = ImGuiNET.ImGui.GetCursorScreenPos();
                 bool click = ImGuiNET.ImGui.InvisibleButton("##it", new Vector2(iw, RowH));
                 bool hot = ImGuiNET.ImGui.IsItemHovered();
+                bool lit = filterOn && i == _highlight;
+                if (lit && _scrollToHighlight) { _scrollToHighlight = false; ScrollHighlightIntoView(); }
+                if (hot && filterOn && ImGuiNET.ImGui.GetIO().MouseDelta != Vector2.Zero) _highlight = i;   // the mouse moves the highlight too
                 ImGuiNET.ImGui.PopID();
                 bool sel = i == _selected;
-                dl.AddRectFilled(ip, ip + new Vector2(iw, RowH), sel ? Selected : hot ? Lighten(BtnFill) : BtnFill);
-                dl.AddRect(ip, ip + new Vector2(iw, RowH), BtnBord);
+                dl.AddRectFilled(ip, ip + new Vector2(iw, RowH), sel ? Selected : hot || lit ? Lighten(BtnFill) : BtnFill);
+                dl.AddRect(ip, ip + new Vector2(iw, RowH), lit ? Teal : BtnBord);
                 dl.AddText(ip + new Vector2(6, (RowH - ImGuiNET.ImGui.GetFontSize()) * 0.5f), sel ? Teal : Text, _items[i]);
                 if (click)
                 {
@@ -329,11 +387,7 @@ internal static class FaceKit
         }
 
         /// <summary>Case-insensitive substring match; empty filter shows everything.</summary>
-        private static bool FilterMatch(string item, string filter)
-        {
-            if (filter.Length == 0) return true;
-            return item.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
-        }
+        private static bool FilterMatch(string item, string filter) => SearchPick.Matches(item, filter);
     }
 
     // ── Text buffers ─────────────────────────────────────────────────────

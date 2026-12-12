@@ -42,6 +42,7 @@ internal static class Program
             Run("OneTouchHeal", OneTouchHeal);
             Run("DefaultKeys", DefaultKeys);
             Run("IltPanelsOnlyOnIlt", IltPanelsOnlyOnIlt);
+            Run("AppraiseAction", AppraiseAction);
         }
         finally
         {
@@ -385,6 +386,22 @@ internal static class Program
         }
         Check(HotkeyActions.Describe(new HotkeyBinding(new KeyCombo(VK_F1, 0), "command", "/ra start")) == "Chat: /ra start", "describe command");
         Check(HotkeyActions.Describe(new HotkeyBinding(new KeyCombo(VK_F1, 0), "gone")).Contains("Unknown"), "describe unknown");
+    }
+
+    private static void AppraiseAction()
+    {
+        HotkeyAction? a = HotkeyActions.Find(HotkeyActions.AppraiseId);
+        Check(a != null && a.Group.Length == 0 && a.Panel == null && a.Chat == null && !a.HasParam,
+            "a RynthCore built-in, run by the engine (a player pick), not a chat command");
+        Check(HotkeyActions.Resolve("appraise") == a, "typed by id");
+        Check(HotkeyActions.Resolve("Appraise the selected / hovered object") == a, "typed by name");
+        Check(a != null && HotkeyActions.Describe(new HotkeyBinding(new KeyCombo(VK_F5, 0), a.Id)) == a.Name, "described by name");
+        HotkeyCommand add = HotkeyCommandParser.Parse("add Shift+F5 appraise");
+        Check(add.Verb == HotkeyVerb.Add && add.Action == HotkeyActions.AppraiseId, "/rc hotkey add Shift+F5 appraise");
+        Check(HotkeyActions.AppraiseTarget(0x80001234, 0x80005678) == 0x80001234, "the object under the mouse first");
+        Check(HotkeyActions.AppraiseTarget(0, 0x80005678) == 0x80005678, "else the selection");
+        Check(HotkeyActions.AppraiseTarget(0, 0) == 0, "nothing: nothing");
+        Check(!HotkeyDefaults.All.Any(d => d.Action == HotkeyActions.AppraiseId), "not bound by default");
     }
 
     private static void CommandParsing()

@@ -52,6 +52,7 @@ namespace SettingsLayoutTests
             OldTabNames();
             Moves();
             HuntAndDirtyFighting();
+            ChatMessageRows();
             LootProfileRow();
             NavmeshViewRows();
             ComboSearch();
@@ -315,6 +316,41 @@ namespace SettingsLayoutTests
             Check((string?)P(d, "DfHeightOrder") == "HM", "two heights: HM");
             object d3 = Parse("{\"DfHeightRotation\":true,\"DfHeightOrder\":\"L\",\"DfDefaultHeight\":-1}");
             Check(Get(order, d3) == 14, "RynthAi's L reads back as Low only");
+        }
+
+        // ── General > Chat Messages: RynthAi's chat pass switches (2026-12-11) ─────────────
+        private static void ChatMessageRows()
+        {
+            Type settings = _engine.GetType("RynthCore.Engine.UI.Data.RynthAiSettings", throwOnError: true)!;
+            Type ctxType = _engine.GetType("RynthCore.Engine.UI.Data.RynthAiSettingsJsonContext", throwOnError: true)!;
+            object ctx = ctxType.GetProperty("Default", All)!.GetValue(null)!;
+            var info = (System.Text.Json.Serialization.Metadata.JsonTypeInfo)ctxType.GetProperty("RynthAiSettings", All)!.GetValue(ctx)!;
+            object Parse(string json) => System.Text.Json.JsonSerializer.Deserialize(json, info)!;
+            object? P(object s, string name) => settings.GetProperty(name, All)!.GetValue(s);
+            object? Row(string label)
+            {
+                foreach (object t in Tabs)
+                    if (Name(t) == "General")
+                        foreach (object r in Rows(t))
+                            if (Label(r).Trim() == label) return r;
+                return null;
+            }
+            bool Visible(object row, object s) => (bool)row.GetType().GetMethod("IsVisible")!.Invoke(row, new[] { s })!;
+            double Get(object row, object s) => (double)((Delegate)row.GetType().GetProperty("Get")!.GetValue(row)!).DynamicInvoke(s)!;
+            void Set(object row, object s, double v) => ((Delegate)row.GetType().GetProperty("Set")!.GetValue(row)!).DynamicInvoke(s, v);
+
+            object? details = Row("Show Loot Details"), casting = Row("Show Casting"), notes = Row("Show Progress Notes");
+            Check(details != null && casting != null && notes != null, "General has Show Loot Details, Show Casting and Show Progress Notes");
+            if (details == null || casting == null || notes == null) return;
+            Check(KeyOf(details) == "General/Chat Messages/Show Loot Details", $"under Chat Messages (got {KeyOf(details)})");
+            object older = Parse("{\"ChatLootPickups\":true}");
+            Check(!Visible(details, older) && !Visible(casting, older) && !Visible(notes, older), "hidden for a RynthAi that doesn't send them");
+            Check(P(older, "ChatCasting") == null && P(older, "ChatStatus") == null, "...and nothing is sent back");
+            object s = Parse("{\"ChatLootDetails\":false,\"ChatCasting\":false,\"ChatStatus\":true}");
+            Check(Visible(details, s) && Visible(casting, s) && Visible(notes, s), "shown once RynthAi sends them");
+            Check(Get(details, s) == 0 && Get(casting, s) == 0 && Get(notes, s) == 1, "RynthAi's values read back");
+            Set(casting, s, 1);
+            Check((bool?)P(s, "ChatCasting") == true, "ticking Show Casting sets it");
         }
 
         // ── The tabs, in order, and the sidebar's groups ───────────────────────────────

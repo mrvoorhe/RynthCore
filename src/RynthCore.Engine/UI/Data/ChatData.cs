@@ -165,6 +165,7 @@ internal sealed unsafe class ChatSource : UiSource<ChatLine[]>
         }
 
         var added = new List<ChatLine>(dtos.Length);
+        long now = Environment.TickCount64;
         foreach (RynthChatLineDto dto in dtos)
         {
             if (dto.Seq <= _sinceSeq) continue;
@@ -181,6 +182,7 @@ internal sealed unsafe class ChatSource : UiSource<ChatLine[]>
                 Seq = dto.Seq,
                 OwnArgb = ownArgb,
                 OwnSpans = ChatOwnColors.ArrivedSpans(ownSpans, dto.Text, text),
+                ArrivedMs = now,
             };
             line.Route = router.Evaluate(line, null);
             if (line.Route.Mention) ChatModel.PumpMentionSound();
@@ -193,8 +195,13 @@ internal sealed unsafe class ChatSource : UiSource<ChatLine[]>
         }
 
         ChatLine[] old = Current?.Value ?? Array.Empty<ChatLine>();
+        // "Collapse repeated lines": a line again within seconds replaces its earlier copy, with a count
+        // (ChatRepeats). Only the scrollback: the chat log and the Discord relay get every arrival.
+        IReadOnlyList<ChatLine> publish = added;
+        if (ChatModel.CollapseRepeats)
+            (old, publish) = ChatRepeats.Fold(old, added);
         // Player chat outlasts the rest (ChatHistory.MergeKeep, "Player chat history").
-        Publish(ChatHistory.MergeKeep(old, added, maxLines, playerLines, IsPlayerLine));
+        Publish(ChatHistory.MergeKeep(old, publish, maxLines, playerLines, IsPlayerLine));
         ChatModel.PumpLog(added);
         RelayRead(added);
     }
@@ -470,6 +477,21 @@ internal static class ChatModel
     public static volatile int HistoryLines = ChatHistory.DefaultLines;
     /// <summary>The tabs in a row across the top (wrapping), as before 2026-10-09, instead of the channels drawer.</summary>
     public static volatile bool TabsAcross;
+    /// <summary>Damage lines shortened and coloured by element in the chat window ("→ Drudge 120 fire";
+    /// ChatCompact). Display only: rules, copy-as-AC-printed, the log and plugins keep the game's line. Off by default.</summary>
+    public static volatile bool CompactCombat;
+    /// <summary>A line that comes again within seconds replaces its earlier copy with a "×N" count and a
+    /// short flash, instead of piling up (ChatRepeats; never player chat). On by default.</summary>
+    public static volatile bool CollapseRepeats = true;
+
+    /// <summary>Turns compact combat lines on or off: every chat window lays its lines out again.</summary>
+    public static void SetCompactCombat(bool on)
+    {
+        if (CompactCombat == on) return;
+        CompactCombat = on;
+        BumpRoutes();
+        SaveSettings();
+    }
 
     public static void SetHistoryLines(int lines)
     {
@@ -1555,6 +1577,9 @@ internal static class ChatModel
             PlayerHistoryLines = ChatHistory.ClampPlayer(dto.PlayerHistoryLines ?? 0);   // absent before 2026-11-22: the default
             ChannelsAllPlayerChat = dto.ChannelsAllPlayerChat ?? true;   // absent (and while on): on
             TabsAcross = dto.TabsAcross ?? false;   // absent before 2026-10-20 (and while off): the drawer
+            CollapseRepeats = dto.CollapseRepeats ?? true;   // absent before 2026-12-11 (and while on): on
+            bool compact = dto.CompactCombat ?? false;   // absent before 2026-12-11 (and while off): off
+            if (compact != CompactCombat) { CompactCombat = compact; BumpRoutes(); }
             Volatile.Write(ref _minimalWindows, ChatMinimal.Normalize(dto.MinimalWindows));   // absent before 2026-11-28 (and while none is): off
             ChatLineColors.Load(dto.LineColors);   // absent before 2026-10-08: nothing set
             ChatLineColors.RetailColors = dto.RetailColors ?? true;   // absent before 2026-10-28 (and while on): on
@@ -1649,6 +1674,8 @@ internal static class ChatModel
             PlayerHistoryLines = PlayerHistoryLines == ChatHistory.DefaultPlayerLines ? null : PlayerHistoryLines,
             ChannelsAllPlayerChat = ChannelsAllPlayerChat ? null : false,   // left out while on (the default)
             TabsAcross = TabsAcross ? true : null,
+            CompactCombat = CompactCombat ? true : null,   // left out while off (the default)
+            CollapseRepeats = CollapseRepeats ? null : false,   // left out while on (the default)
             MinimalWindows = MinimalWindows.Length == 0 ? null : MinimalWindows,   // left out while none is
             LineColors = ChatLineColors.ToJson(),   // null (left out) until a colour is set
             RetailColors = ChatLineColors.RetailColors ? null : false,   // left out while on (the default)

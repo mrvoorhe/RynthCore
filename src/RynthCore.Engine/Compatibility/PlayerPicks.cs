@@ -15,6 +15,12 @@
 //    MiddleClick  a middle-button click (press and release, no drag) on the 3D
 //                 view: the object under the cursor, AC's own SmartBox hover
 //                 (SmartBoxMouseHooks). The selection does not change.
+//    Hotkey       the player's "Appraise the selected / hovered object" hotkey
+//                 (Settings > Hotkeys, 2026-12-11): the object under the mouse,
+//                 else the selection. The selection does not change. For a
+//                 player who maps the middle button to something else in AC
+//                 (autorun) and still wants to appraise; the plugin decides
+//                 what each kind does.
 //
 //  Everything here runs on AC's main thread (its WndProc, its input dispatch,
 //  SetSelectedObject); the read is any thread, under the lock.
@@ -33,6 +39,7 @@ internal static class PlayerPicks
         None = 0,
         Selected = 1,
         MiddleClick = 2,
+        Hotkey = 3,
     }
 
     /// <summary>A selection change this soon after the player's own mouse button or key is the player's.</summary>

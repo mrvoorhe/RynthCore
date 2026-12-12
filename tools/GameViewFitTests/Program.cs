@@ -14,6 +14,7 @@ internal static class Program
         WaitsForTheHoldThenFits();
         RetriesThenGivesUp();
         AFittedViewEndsTheRun();
+        APlayersOwnLayoutIsLeftAlone();
         BusyOnlyRestartsTheWait();
         LeavingTheWorldForgetsEverything();
         ANewFrameSizeStartsAfresh();
@@ -88,15 +89,46 @@ internal static class Program
 
     private static void AFittedViewEndsTheRun()
     {
-        Case("a fitted view ends the run; a later drop is fitted again");
+        Case("a fitted view ends the run; a later shrink at the same size is the player's");
         var s = new P.State();
         Short(s, 0);
         Check(Short(s, P.HoldMs) == P.Step.Fit, "fit");
         Check(P.Next(s, P.HoldMs + 500, true, false, isShort: false, 1920, 1080) == P.Step.Wait, "full again");
         Check(s.Tries == 0 && s.ShortSinceMs < 0, "the run is over");
         long t = P.HoldMs + 60_000;
-        Check(Short(s, t) == P.Step.Wait, "a later drop waits the hold again");
-        Check(Short(s, t + P.HoldMs) == P.Step.Fit, "and is fitted");
+        Check(Short(s, t) == P.Step.PlayersLayout, "a later shrink (a UI the player loaded) is said once");
+        Check(Short(s, t + P.HoldMs) == P.Step.Wait, "and never fitted");
+        Check(Short(s, t + P.HoldMs * 10) == P.Step.Wait, "still left alone");
+        Check(Short(s, t + P.HoldMs * 11, 2560, 1440) == P.Step.Wait, "a new frame size starts afresh");
+        Check(Short(s, t + P.HoldMs * 12, 2560, 1440) == P.Step.Fit, "and a short view there is fitted");
+    }
+
+    private static void APlayersOwnLayoutIsLeftAlone()
+    {
+        Case("the player's own UI: full at login then shrunk, or their @loadui, is never fitted");
+        // 2026-12-10 report: after the 12-07 update, loading a standard UI with a smaller 3D view
+        // had it stretched back over the whole window.
+        var s = new P.State();
+        Check(P.Next(s, 0, true, false, isShort: false, 1920, 1080) == P.Step.Wait, "full at login");
+        Check(Short(s, 1_000) == P.Step.PlayersLayout, "the UI they load makes it 1600x900: theirs");
+        Check(Short(s, 1_000 + P.HoldMs * 3) == P.Step.Wait, "not fitted after the hold");
+
+        var s2 = new P.State();
+        Short(s2, 0);   // short from the login: the stuck case
+        P.PlayerLoadedLayout(s2);
+        Check(Short(s2, P.HoldMs) == P.Step.PlayersLayout, "their @loadui at login: left alone");
+        Check(Short(s2, P.HoldMs * 4) == P.Step.Wait, "and stays so");
+        Check(P.Next(s2, P.HoldMs * 5, inWorld: false, busy: false, isShort: false, 0, 0) == P.Step.Wait, "logged out");
+        Short(s2, P.HoldMs * 6);
+        Check(Short(s2, P.HoldMs * 7) == P.Step.Fit, "the next login's stuck view is fitted again");
+
+        Check(P.IsPlayerLayoutLoad("@loadui mylayout"), "@loadui name");
+        Check(P.IsPlayerLayoutLoad("  /LoadUI  UI-Default "), "/loadui, any case and spacing");
+        Check(!P.IsPlayerLayoutLoad("@loadui rynthfit"), "our own fit is not the player's");
+        Check(!P.IsPlayerLayoutLoad("@loadui"), "no name is nothing");
+        Check(!P.IsPlayerLayoutLoad("loadui x"), "plain chat is not a command");
+        Check(!P.IsPlayerLayoutLoad("@loaduix y"), "another command");
+        Check(!P.IsPlayerLayoutLoad(null), "null");
     }
 
     private static void BusyOnlyRestartsTheWait()

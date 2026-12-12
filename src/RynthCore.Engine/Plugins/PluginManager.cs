@@ -405,6 +405,14 @@ internal static partial class PluginManager
     public static bool HasObservedUIInitialized => _uiInitializedObserved;
     public static bool HasObservedLoginComplete => _loginCompleteObserved;
 
+    /// <summary>
+    /// The plugins are initialised and have had OnLoginComplete for this login: a chat command
+    /// sent now reaches them. Read off the main thread by the OnLogin command runner
+    /// (R-20261209-100007-2ff5: its "/ra start" went out before RynthAi existed).
+    /// </summary>
+    public static bool PluginsHadLoginComplete
+        => Volatile.Read(ref _initialized) && Volatile.Read(ref _loginCompleteObserved) && !Volatile.Read(ref _loginDispatchPending);
+
     public static void LoadPlugins(string engineDir)
     {
         // Where the memory goes while the plugins start (Compatibility/MemoryUse.cs).

@@ -220,6 +220,7 @@ internal sealed class RynthAiSettings
     public int ApproachRange { get; set; } = 4;
     public double CorpseApproachRangeMax { get; set; } = 10.0;
     public double CorpseApproachRangeMin { get; set; } = 2.0;
+    public bool? WalkToCorpseMin { get; set; }   // RynthAi 2026-12-11; absent (an older RynthAi) = row hidden
     // Navigation
     public bool BoostNavPriority { get; set; }
     /// <summary>
@@ -260,6 +261,8 @@ internal sealed class RynthAiSettings
     public float? OutdoorHuntRange { get; set; }             // yd from the character: how far the next monster may be
     public float? OutdoorHuntRadius { get; set; }            // yd from where the hunt started (0 = anywhere)
     public int? OutdoorHuntPick { get; set; }                // what it goes for: 0 nearest monster, 1 biggest pack, 2 most XP
+    // RynthAi's monster location tracker (2026-12-11). Null = a RynthAi without it: the row hides.
+    public bool? TrackMobLocations { get; set; }
     public bool OpenDoors { get; set; }
     public float OpenDoorRange { get; set; } = 5f;
     // RynthAi OpenDoorsOnPathOnly: Open Doors opens only a closed door on the path of travel. An older plugin ignores it.
@@ -292,6 +295,12 @@ internal sealed class RynthAiSettings
     // RynthAi's unticked prots and banes (buff base names). Null = never received from RynthAi:
     // sent back as null, which RynthAi reads as "unchanged".
     public System.Collections.Generic.List<string>? DisabledBuffs { get; set; }
+    // The Classic Buffs tab's two lists (2026-12-12): Extra Buff Spells (spell ids, cast on top of the buff
+    // list) and Blacklisted Buff Families (spell family ids, never cast). Null = this RynthAi doesn't send
+    // them (older): sent back as null, which RynthAi reads as "unchanged". Replaced, never edited in place
+    // (a clone shares the list with the snapshot it was made from).
+    public System.Collections.Generic.List<int>? ExtraBuffSpellIds { get; set; }
+    public System.Collections.Generic.List<int>? BlacklistedBuffFamilies { get; set; }
     // Buffing's Idle Margin (minutes) and Skip buffs this character can't use (rows since 2026-11-11).
     // Null until RynthAi sends them (0 is a real margin); a save sends null back, which RynthAi leaves alone.
     public int? RebuffIdleMarginMinutes { get; set; }
@@ -331,6 +340,11 @@ internal sealed class RynthAiSettings
     // rule an item matches). The names of the Chat Messages switches (feature/chat-toggles).
     public bool? ChatLootPickups { get; set; }
     public bool? ChatLootRule { get; set; }
+    // The chat pass (2026-12-11), null until RynthAi sends them: loot details ("Loot rule:", "Nothing on
+    // <corpse> matches", Keep # counts), "Casting: <spell>" lines, and progress notes (rebuff done, route).
+    public bool? ChatLootDetails { get; set; }
+    public bool? ChatCasting { get; set; }
+    public bool? ChatStatus { get; set; }
     public int LootJumpHeight { get; set; } = 10;
     public int LootOwnership { get; set; }
     // Recover your own death corpse whole (default on), and travel back to it after a death
@@ -654,7 +668,7 @@ internal static class SettingsSchema
 {
     // Also drawn on the Nav panel (ImGui/Panels/NavFace.cs).
     public const string NavPointReachLabel = "Nav point reach (yd)";
-    private static readonly string[] DashboardLooks = { "Modern (compact)", "Classic (retail)" };
+    private static readonly string[] DashboardLooks = { "Modern (compact)", "Classic (tabbed)" };
     /// <summary>The Navigation row of RynthAi's Vaulted Dungeons master switch (<see cref="RynthAiSettings.EnableVaultedDungeons"/>).</summary>
     public const string VaultedDungeonsLabel = "Vaulted Dungeons";
     public const string NavPointReachTip =
@@ -729,7 +743,7 @@ internal static class SettingsSchema
         return i < 0 ? 0 : i;
     }
     private static bool HasLootByName(RynthAiSettings s) => s.LootByNames != null;
-    private static bool HasLootChat(RynthAiSettings s) => s.ChatLootPickups.HasValue || s.ChatLootRule.HasValue;
+    private static bool HasLootChat(RynthAiSettings s) => s.ChatLootPickups.HasValue || s.ChatLootRule.HasValue || s.ChatStatus.HasValue;
 
     /// <summary>Settings > Looting's first row: the loot profile picker.</summary>
     public const string LootProfileLabel = "Loot Profile";
@@ -986,7 +1000,7 @@ internal static class SettingsSchema
 
     // The prots and banes RynthAi lets you untick (its BuffManager.ToggleProtections/ToggleBanes):
     // (buff base name, label). The names must match RynthAi's.
-    private static readonly (string Buff, string Label)[] ProtToggles =
+    internal static readonly (string Buff, string Label)[] ProtToggles =
     {
         ("Armor Self", "Armor"), ("Fire Protection Self", "Fire Protection"), ("Cold Protection Self", "Cold Protection"),
         ("Acid Protection Self", "Acid Protection"), ("Lightning Protection Self", "Lightning Protection"),
@@ -994,7 +1008,7 @@ internal static class SettingsSchema
         ("Bludgeoning Protection Self", "Bludgeoning Protection"),
     };
 
-    private static readonly (string Buff, string Label)[] BaneToggles =
+    internal static readonly (string Buff, string Label)[] BaneToggles =
     {
         ("Impenetrability", "Impenetrability"), ("Flame Bane", "Flame Bane"), ("Frost Bane", "Frost Bane"),
         ("Acid Bane", "Acid Bane"), ("Lightning Bane", "Lightning Bane"),
@@ -1014,11 +1028,11 @@ internal static class SettingsSchema
         return rows;
     }
 
-    private static bool BuffOn(RynthAiSettings s, string buff)
+    internal static bool BuffOn(RynthAiSettings s, string buff)
         => s.DisabledBuffs == null || !s.DisabledBuffs.Exists(b => string.Equals(b, buff, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A new list each time (RynthAi replaces its list rather than editing it).</summary>
-    private static void SetBuffOn(RynthAiSettings s, string buff, bool on)
+    internal static void SetBuffOn(RynthAiSettings s, string buff, bool on)
     {
         var list = s.DisabledBuffs == null ? new System.Collections.Generic.List<string>() : new System.Collections.Generic.List<string>(s.DisabledBuffs);
         list.RemoveAll(b => string.Equals(b, buff, StringComparison.OrdinalIgnoreCase));
@@ -1046,7 +1060,7 @@ internal static class SettingsSchema
             // Stored with the dashboard's state (RynthAiDashboardState), not in the RynthAi profile.
             Combo("RynthAi Dashboard Look", DashboardLooks, _ => RynthAiDashboardState.Classic ? 1 : 0,
                 (_, v) => ImGuiBackend.Panels.RynthAiFace.SwitchLook(v == 1),
-                "Modern: the compact dashboard. Classic: a retail-style window with tabs (Main, Monsters, Gear, Buffs,\nRoute, Loot, Meta, Tuning), drawn with the game's own pictures. Also: the button on either look's title bar."),
+                "Modern: the compact dashboard. Classic: the classic wide bot window with a row of tabs (Options, Profiles,\nVitals, Monsters, Items, Consumables, Buffs, Route, Meta; Advanced Options adds Loot and Advanced).\nAlso: Classic look in the dashboard's menu, or the Modern button on the Classic tab row."),
             // The colour theme is stored by the engine (theme.txt, ImGuiBackend.RynthTheme), not in the RynthAi profile.
             // The picker's list changes while the game runs (saved schemes), so it is asked each draw.
             new SettingRow(SettingKind.Combo, "Theme",
@@ -1273,6 +1287,13 @@ internal static class SettingsSchema
                     AcWindowChrome.RequestApply();
                 },
                 "On: save where the Asheron's Call window sits for each character and move it back there after you log in. The window's size always comes from the game's resolution, never from the saved spot: a window that isn't that size (a stretched picture) is put back to it. While this is on, the launcher's own memory of the window's spot (per account) stands aside.\nOff (default): the engine never moves the game window. A spot off every screen (a monitor that is gone) is pulled back onto one."),
+            // Stored in engine.json for every client (EngineSettings.FitGameViewToWindow, D3D9/GameViewFit).
+            Bool("Fit 3D View to Window", _ => Plugins.EngineSettings.FitGameViewToWindow,
+                (_, v) => Plugins.EngineSettings.FitGameViewToWindow = v,
+                "On (default): when a character logs in with the game's 3D view stuck smaller than the window\n" +
+                "(an 800x600 corner after another client went full screen), it is put back to the whole window.\n" +
+                "A layout you load yourself (@loadui) or a view that shrinks after it was full is left as it is.\n" +
+                "Off: the 3D view is never changed. Applies to all your clients."),
             Spacer(),
             Section("Performance"),
             Bool("Enable FPS Limit", s => s.EnableFPSLimit, (s, v) => s.EnableFPSLimit = v, gates: true),
@@ -1447,6 +1468,20 @@ internal static class SettingsSchema
                 "(when item info doesn't describe it) and for each item in a chest or bag you open.\n" +
                 "/ra lootcheck still answers when you type it.",
                 when: s => s.ChatLootRule.HasValue),
+            Bool("Show Loot Details", s => s.ChatLootDetails ?? true, (s, v) => s.ChatLootDetails = v,
+                "Why loot was or wasn't taken while botting: \"Loot rule: ...\" before each pickup,\n" +
+                "\"Nothing on <corpse> matches the loot profile\", Keep # and mana stone counts.\n" +
+                "On by default. Off: they go to the log only, and metas still see them. /ra loot why still answers.",
+                when: s => s.ChatLootDetails.HasValue),
+            Bool("Show Casting", s => s.ChatCasting ?? false, (s, v) => s.ChatCasting = v,
+                "\"Casting: <spell>\" for each buff and debuff, and \"recasting\" after a debuff fails.\n" +
+                "Off by default: the game already says \"You cast ...\". Metas still see them.",
+                when: s => s.ChatCasting.HasValue),
+            Bool("Show Progress Notes", s => s.ChatStatus ?? true, (s, v) => s.ChatStatus = v,
+                "An automatic rebuff done, the buff profile in use, a meta's route change, a target lock ending.\n" +
+                "Off, they go to the log. Metas still see them.",
+                when: s => s.ChatStatus.HasValue),
+            Note("Warnings, errors and replies to your commands always show.", when: s => s.ChatStatus.HasValue),
             Spacer(when: s => s.EnableVaultedDungeons.HasValue),
             Section("Server Features", when: s => s.EnableVaultedDungeons.HasValue),
             Bool(VaultedDungeonsLabel, s => s.EnableVaultedDungeons ?? false, (s, v) => s.EnableVaultedDungeons = v,
@@ -1772,7 +1807,13 @@ internal static class SettingsSchema
             Section("Corpse Acquisition (Yards)"),
             Double("Corpse Max (yd)", s => s.CorpseApproachRangeMax, (s, v) => s.CorpseApproachRangeMax = v, 0.5, 50.0, 0.5, CorpseMaxTip),
             Double("Corpse Min (yd)", s => s.CorpseApproachRangeMin, (s, v) => s.CorpseApproachRangeMin = v, 0.5, 20.0, 0.5,
-                "How close to walk to a corpse before opening it, in yards (never more than Corpse Max)."),
+                "How close to walk to a corpse before opening it, in yards (never more than Corpse Max),\n" +
+                "with Walk to Corpse Min on. Off, the server walks you to it as a double-click does."),
+            Bool("Walk to Corpse Min before opening", s => s.WalkToCorpseMin ?? false, (s, v) => s.WalkToCorpseMin = v,
+                "Off: a corpse is opened from where you stand and the server walks you to it (as a double-click does).\n" +
+                "On: RynthAi runs you to within Corpse Min first, then opens it. For small characters the server's walk\n" +
+                "stops too far away. A walk that stops getting closer (a wall, a fence) leaves the corpse to the server's walk.",
+                when: s => s.WalkToCorpseMin.HasValue),
         }),
 
         new("Navigation", new[]
@@ -1888,6 +1929,14 @@ internal static class SettingsSchema
             Note("Outdoors only (in a dungeon the Dungeon Patrol hunts). Loading a route, stopping the macro or going\ninto a dungeon ends it. Needs RynthNav.",
                 when: s => s.OutdoorHuntRange.HasValue),
             Spacer(),
+            Section("Monster Locations", when: s => s.TrackMobLocations.HasValue),
+            Bool("Track Monster Locations", s => s.TrackMobLocations ?? false, (s, v) => s.TrackMobLocations = v,
+                "Remembers where each monster was first seen on this server (outdoors and in dungeons), in RynthAi's\n" +
+                "CreatureData folder, shared by your characters on the server. The World Map shows them under\n" +
+                "Show > Mobs, the Atlas lists them as Mob places, and /ra mobwhere <name> says where one was seen.\n" +
+                "Players, pets, NPCs, critters and props are left out. Default off.",
+                when: s => s.TrackMobLocations.HasValue),
+            Spacer(when: s => s.TrackMobLocations.HasValue),
             Section("Steering"),
             Float("Stop & Turn Angle", s => s.NavStopTurnAngle, (s, v) => s.NavStopTurnAngle = v, 1f, 90f, 1f,
                 "Stop forward motion and turn in place when heading error exceeds this."),

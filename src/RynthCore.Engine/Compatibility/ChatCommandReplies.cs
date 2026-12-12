@@ -130,8 +130,12 @@ internal static class ChatCommandReplies
     public const string HotkeyUsage =
         "Usage: /rc hotkey list | add <combo> <action or /command> | remove <combo> | enable|disable <combo> | actions | status | on|off";
 
-    /// <summary>The Classic dashboard look's tabs, in order (RynthAiDashboardState.SetClassicTab's index).</summary>
-    public static readonly string[] ClassicTabNames = { "main", "monsters", "gear", "buffs", "route", "loot", "meta", "tuning" };
+    /// <summary>
+    /// The Classic dashboard look's tabs, in order (RynthAiDashboardState.SetClassicTab's index). Keep in step with
+    /// RynthAiDashboardState.ClassicTabKeys (this file is also built into ChatCommandReplyTests, without it).
+    /// </summary>
+    public static readonly string[] ClassicTabNames =
+        { "options", "profiles", "vitals", "monsters", "items", "consumables", "buffs", "route", "meta", "loot", "advanced" };
 
     private static ChatVerb V(string name, string usage, Func<string, bool>? args, params string[] aliases) =>
         new(name, aliases, usage, args);

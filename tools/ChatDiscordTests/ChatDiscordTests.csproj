@@ -3,7 +3,7 @@
   <!--
     Offline checks for RynthChat's Discord relay (src\RynthCore.Engine\UI\Data\Discord\, the
     engine-free parts compiled in): speech parsing, which routes take a line and under which
-    label, the Discord text, scrollback detection, settings save / load, the request body and
+    label, the ready-made rare / Town Crier routes, the Discord text, scrollback detection, settings save / load, the request body and
     429 handling, a route's send queue, and DPAPI round trips. Nothing is sent.
     Run: dotnet run -c Release   (exit 0 = pass, 1 = fail)
   -->
@@ -21,6 +21,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\Discord\ChatSpeech.cs" Link="Engine\ChatSpeech.cs" />
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\Discord\ChatDiscordLogic.cs" Link="Engine\ChatDiscordLogic.cs" />
+    <Compile Include="..\..\src\RynthCore.Engine\UI\Data\Discord\DiscordNotify.cs" Link="Engine\DiscordNotify.cs" />
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\Discord\ChatDiscordSettings.cs" Link="Engine\ChatDiscordSettings.cs" />
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\Discord\DiscordFormat.cs" Link="Engine\DiscordFormat.cs" />
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\Discord\DiscordClient.cs" Link="Engine\DiscordClient.cs" />

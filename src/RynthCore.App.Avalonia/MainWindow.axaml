@@ -302,6 +302,9 @@
                   <CheckBox x:Name="AutoUpdatePluginsCheckBox"
                             Content="Update plugins automatically (a running bot keeps its version until AC restarts)"
                             Foreground="#EAF0F4" />
+                  <CheckBox x:Name="AutoUpdateNavDataCheckBox"
+                            Content="Update RynthNav map automatically"
+                            Foreground="#EAF0F4" />
                 </StackPanel>
               </Border>
               <Border Background="#132028" CornerRadius="16" Padding="18">

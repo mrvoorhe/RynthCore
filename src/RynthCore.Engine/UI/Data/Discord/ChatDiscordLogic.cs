@@ -63,6 +63,32 @@ internal static class ChatDiscordLogic
         return false;
     }
 
+    /// <summary>
+    /// True when <paramref name="route"/> takes the line, whatever its kind: chat routes by
+    /// <see cref="Wants"/>, the ready-made ones (rare found, Town Crier) by <see cref="DiscordNotify.Wants"/>.
+    /// </summary>
+    public static bool Takes(DiscordRoute route, in DiscordLineParts parts, string me, Func<string, bool> showsInTab, out string label)
+        => route.IsNotify
+            ? DiscordNotify.Wants(route, parts, me, out label)
+            : Wants(route, parts.Speech, showsInTab, out label);
+
+    /// <summary>
+    /// A ready-made route (<see cref="DiscordRoute.KindRare"/> or <see cref="DiscordRoute.KindTownCrier"/>):
+    /// off, no destination, no speech channels or tabs; the player pastes a webhook and switches it on.
+    /// </summary>
+    public static DiscordRoute NewNotifyRoute(string kind)
+    {
+        var r = new DiscordRoute
+        {
+            Kind = kind,
+            Name = kind == DiscordRoute.KindRare ? "Rare found" : kind == DiscordRoute.KindTownCrier ? "Town Crier" : "Discord",
+            Enabled = false,
+            Speech = Array.Empty<string>(),
+        };
+        ChatDiscordStore.NormalizeRoute(r);
+        return r;
+    }
+
     /// <summary>The Discord text for one relayed line.</summary>
     public static string Format(ChatDiscordSettings s, DateTime time, in DiscordLineParts parts, string label, string me)
         => DiscordFormat.FormatLine(time, label.Length > 0 ? label : null,

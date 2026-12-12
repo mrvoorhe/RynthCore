@@ -27,6 +27,7 @@ internal static class UiSources
     public static readonly VisionSource Vision = new();
     public static readonly RynthNavSource RynthNav = new();
     public static readonly RynthNavAtlasSource RynthNavAtlas = new();
+    public static readonly MobLocationSource MobLocations = new();
     public static readonly RynthNavArrowWatch RynthNavArrowWatch = new();
     public static readonly RynthSortWatch RynthSortWatch = new();
     public static readonly ChatSource Chat = new();
@@ -53,6 +54,7 @@ internal static class UiSources
         UiDataHub.Register(Vision);
         UiDataHub.Register(RynthNav);
         UiDataHub.Register(RynthNavAtlas);
+        UiDataHub.Register(MobLocations);
         UiDataHub.Register(RynthNavArrowWatch);
         UiDataHub.Register(RynthSortWatch);
         UiDataHub.Register(Chat);

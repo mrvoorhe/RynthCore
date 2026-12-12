@@ -36,6 +36,24 @@ internal sealed class DiscordRoute
     public static readonly string[] Modes = { ModeWebhook, ModeBot };
     public static readonly string[] ModeNames = { "Webhook URL", "Bot token + channel ID" };
 
+    /// <summary>A chat route: the speech channels and chat tabs ticked on it.</summary>
+    public const string KindChat = "chat";
+    /// <summary>Ready-made: the server's rare discovery lines (DiscordNotify).</summary>
+    public const string KindRare = "rare";
+    /// <summary>Ready-made: what NPCs named Town Crier say or tell you (DiscordNotify).</summary>
+    public const string KindTownCrier = "towncrier";
+    public static readonly string[] Kinds = { KindChat, KindRare, KindTownCrier };
+    public static readonly string[] KindNames = { "Chat (channels and tabs)", "Rare found", "Town Crier" };
+
+    /// <summary>What the route takes: <see cref="KindChat"/> (default), <see cref="KindRare"/> or <see cref="KindTownCrier"/>.</summary>
+    public string Kind = KindChat;
+
+    /// <summary>Rare routes: everyone's finds the client sees, not only your own (default: only yours).</summary>
+    public bool RareEveryone;
+
+    /// <summary>True for the ready-made kinds, which ignore the speech channels and tabs.</summary>
+    [JsonIgnore] public bool IsNotify => Kind != KindChat;
+
     /// <summary>Label shown in the panel, the log and /rc discord.</summary>
     public string Name = "Discord";
 
@@ -291,6 +309,8 @@ internal static class ChatDiscordStore
     {
         r.Name = string.IsNullOrWhiteSpace(r.Name) ? "Discord" : r.Name.Trim();
         if (Array.IndexOf(DiscordRoute.Modes, r.Mode ?? string.Empty) < 0) r.Mode = DiscordRoute.ModeWebhook;
+        r.Kind = (r.Kind ?? string.Empty).Trim().ToLowerInvariant();
+        if (Array.IndexOf(DiscordRoute.Kinds, r.Kind) < 0) r.Kind = DiscordRoute.KindChat;
         r.WebhookProtected ??= string.Empty;
         r.BotTokenProtected ??= string.Empty;
         r.ChannelId = (r.ChannelId ?? string.Empty).Trim();

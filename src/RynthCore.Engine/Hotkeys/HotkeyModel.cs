@@ -196,6 +196,16 @@ internal static class HotkeyActions
     public const string VTankGroup = "More bot actions";
     /// <summary>The one-touch heal / stamina / mana actions (RynthAi's /ra heal, /ra stam, /ra mana).</summary>
     public const string HealId = "heal", StaminaId = "stamina", ManaId = "mana";
+    /// <summary>
+    /// "Appraise the selected / hovered object" (2026-12-11, a Discord request: a player who maps the middle
+    /// button to autorun in AC still wants to appraise). The engine reports it as a player pick (API v100
+    /// GetPlayerPick, kind Hotkey) of <see cref="AppraiseTarget"/>; the plugin that shows appraisals
+    /// (RynthDefective's Appraisal window) decides what it does.
+    /// </summary>
+    public const string AppraiseId = "appraise";
+
+    /// <summary>What the Appraise hotkey picks: the object under the mouse, else the selection (0 = nothing).</summary>
+    public static uint AppraiseTarget(uint underCursor, uint selected) => underCursor != 0 ? underCursor : selected;
     /// <summary>The parameterized "Meta: set state" action (its binding's Command is the state name).</summary>
     public const string MetaStateId = VTankPrefix + "metastate";
 
@@ -243,6 +253,9 @@ internal static class HotkeyActions
             "now, even with the macro stopped (/ra stam)."),
         new(ManaId, "Restore mana now (one touch)", Chat: "/ra mana", Tip: "Stamina to Mana Self or a mana potion, now, " +
             "even with the macro stopped (/ra mana)."),
+        new(AppraiseId, "Appraise the selected / hovered object", Tip: "Opens the Appraisal window (RynthDefective) on the " +
+            "object under the mouse, or on your selection when the mouse isn't on one. Your selection doesn't change. " +
+            "For players whose middle button does something else in AC (the Appraisal window's trigger setting)."),
         new("patrol", "Start dungeon patrol"),
         new("autosort", "Toggle auto-sort (RynthSort)"),
         new("reload", "Reload the engine"),

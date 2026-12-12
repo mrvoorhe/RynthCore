@@ -132,6 +132,13 @@ internal interface IImGuiPanel
     bool Bare => false;
 
     /// <summary>
+    /// The window's background this frame, in place of the spec's (null: the spec's). The RynthAi
+    /// dashboard's Classic look gives 0 (none) and paints its own at its own opacity (2026-12-12).
+    /// Answered by the face's last Draw; keep it cheap.
+    /// </summary>
+    uint? WindowBackground => null;
+
+    /// <summary>
     /// A face that can hide its top (the chat windows' Minimal mode, 2026-11-28, UI/Data/ChatMinimal):
     /// called once per frame, before the host draws the panel (docked or popped out; never for an
     /// embedded copy), and true hides the top this frame: the host draws no header, frame, border,
@@ -189,6 +196,7 @@ internal static class ImGuiPanelHost
         public IImGuiPanel? Instance;
         public bool Shown;
         public bool Popped;        // drawn in its own window (ImGuiPopOuts), not in the client
+        public bool FrontNext;     // BringToFront: focused (above the other panels) on its next draw
         public bool BodyScrolls;   // last frame the body had a vertical scrollbar
         public float LastGripRoom; // body height kept free for the grip (held during a resize)
         public bool NeedsPlacement;
@@ -223,7 +231,7 @@ internal static class ImGuiPanelHost
     // and dynamic entries are added and removed from the plugin pump thread.
     private static List<Entry> DrawOrder = new();
     private static volatile bool _removalPending;
-    private enum RequestKind { Open, Close, PopOut, Redock, ToAvaloniaDocked }
+    private enum RequestKind { Open, Close, PopOut, Redock, ToAvaloniaDocked, Front }
 
     private static readonly ConcurrentQueue<(string Title, RequestKind Kind)> Requests = new();
     private static HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
@@ -466,6 +474,13 @@ internal static class ImGuiPanelHost
 
     public static void Close(string title) => Request(title, RequestKind.Close);
 
+    /// <summary>
+    /// Puts an open panel above the others on its next draw (ImGui focus). A click on another panel
+    /// brings that one up: a window it opens or fills (the Classic Meta tab's Edit Meta Rule window)
+    /// asks for this, or it stays behind where they overlap and the clicks there go to the other.
+    /// </summary>
+    public static void BringToFront(string title) => Request(title, RequestKind.Front);
+
     /// <summary>Moves an open panel out of the client into its own window (ImGuiPopOuts).</summary>
     public static void PopOut(string title) => Request(title, RequestKind.PopOut);
 
@@ -530,9 +545,9 @@ internal static class ImGuiPanelHost
         lock (Sync)
         {
             if (!Entries.ContainsKey(title)) return;
-            if (kind is RequestKind.PopOut or RequestKind.Redock)
+            if (kind is RequestKind.PopOut or RequestKind.Redock or RequestKind.Front)
             {
-                // Moves an open panel between the client and its own window.
+                // Moves an open panel between the client and its own window, or raises it.
                 if (!_open.Contains(title)) return;
             }
             else
@@ -627,6 +642,9 @@ internal static class ImGuiPanelHost
     // Chromeless-panel corner resize in progress: which panel, and where it began.
     private static string? _resizeTitle;
     private static Vector2 _resizeStartSize, _resizeStartMouse;
+
+    /// <summary>The player is dragging this panel's corner grip right now. AC thread.</summary>
+    public static bool IsResizing(string title) => _resizeTitle == title;
 
     /// <summary>
     /// While a GripInBody face draws: the width (px) at the body's right edge,
@@ -947,6 +965,11 @@ internal static class ImGuiPanelHost
         if (kind == RequestKind.PopOut)
         {
             if (entry.Shown && !entry.Popped) StartPopOut(entry, placeScale, fromSaved: false);
+            return;
+        }
+        if (kind == RequestKind.Front)
+        {
+            if (entry.Shown && !entry.Popped) entry.FrontNext = true;
             return;
         }
         if (kind == RequestKind.Redock)
@@ -1327,7 +1350,9 @@ internal static class ImGuiPanelHost
             ImGuiNET.ImGui.SetNextWindowSizeConstraints(minSize, new Vector2(float.MaxValue, float.MaxValue));
         }
 
-        uint background = bare || topHidden ? 0u : spec.Background ?? RynthTheme.PanelGlass;
+        uint? faceBackground = null;
+        try { faceBackground = entry.Instance?.WindowBackground; } catch { }
+        uint background = bare || topHidden ? 0u : faceBackground ?? spec.Background ?? RynthTheme.PanelGlass;
         ImGuiNET.ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
         ImGuiNET.ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, spec.Rounding);
         ImGuiNET.ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, spec.Chrome == PanelChrome.None || bare || topHidden ? 0f : 1f);
@@ -1353,6 +1378,11 @@ internal static class ImGuiPanelHost
         if (clickThrough) flags |= ImGuiWindowFlags.NoInputs;
 
         bool childOpen = false;
+        if (entry.FrontNext)
+        {
+            entry.FrontNext = false;
+            ImGuiNET.ImGui.SetNextWindowFocus();
+        }
         ImGuiNET.ImGui.Begin(entry.WindowId, flags);
         // Which panel is under the cursor (ItemDragBridge names it when it keeps a drop from AC).
         if (!clickThrough && HoveredTitle == null

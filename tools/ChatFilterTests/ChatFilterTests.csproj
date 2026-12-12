@@ -43,6 +43,10 @@
     <Compile Include="..\..\src\RynthCore.Engine\Compatibility\ServerCommandFallback.cs" Link="Engine\ServerCommandFallback.cs" />
     <!-- 2026-11-05: a plugin's own colour for a line it writes (RynthAi's Info text colour). -->
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\ChatOwnColors.cs" Link="Engine\ChatOwnColors.cs" />
+    <!-- 2026-12-11: compact combat lines (a display transform of the game's damage lines). -->
+    <Compile Include="..\..\src\RynthCore.Engine\UI\Data\ChatCompact.cs" Link="Engine\ChatCompact.cs" />
+    <!-- 2026-12-11: repeated lines fold into one with a count. -->
+    <Compile Include="..\..\src\RynthCore.Engine\UI\Data\ChatRepeats.cs" Link="Engine\ChatRepeats.cs" />
   </ItemGroup>
 
 </Project>

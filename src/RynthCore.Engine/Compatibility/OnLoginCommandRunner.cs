@@ -90,6 +90,29 @@ internal static class OnLoginCommandRunner
         {
             await Task.Delay(waitMs);
 
+            // The plugins start only once the engine's UI is up (the game's first frames), which
+            // can be well after AC's login complete: a command sent before then reaches no plugin
+            // and is lost ("/ra start" left the macro off, R-20261209-100007-2ff5). Wait for them.
+            long waited = 0;
+            while (true)
+            {
+                OnLoginDispatchStep step = OnLoginDispatchGate.Next(
+                    !Plugins.EngineSettings.EnablePlugins || Plugins.PluginManager.PluginsHadLoginComplete, waited);
+                if (step == OnLoginDispatchStep.Dispatch)
+                {
+                    if (waited > 0)
+                        RynthLog.Info($"OnLogin: waited {waited / 1000.0:0.0}s more for the plugins to start before dispatching.");
+                    break;
+                }
+                if (step == OnLoginDispatchStep.DispatchUnready)
+                {
+                    RynthLog.Info($"OnLogin: the plugins did not start within {OnLoginDispatchGate.MaxPluginWaitMs / 1000}s; dispatching anyway.");
+                    break;
+                }
+                await Task.Delay(OnLoginDispatchGate.PollMs);
+                waited += OnLoginDispatchGate.PollMs;
+            }
+
             for (int i = 0; i < commands.Count; i++)
             {
                 string line = commands[i];

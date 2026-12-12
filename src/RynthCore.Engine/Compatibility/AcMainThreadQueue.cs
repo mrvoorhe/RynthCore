@@ -736,11 +736,15 @@ internal static class AcMainThreadQueue
             if (PlayerPhysicsHooks.TryGetPendingMotionHead(out IntPtr motionHead))
             {
                 long nowDefer = NowMs;
-                gestureSafeOnly = _gestureDefer.Defer(motionHead, nowDefer, out bool becameWedged);
+                bool? swinging = ClientActionGates.TryReadAttacking(out bool atk) ? atk : null;
+                gestureSafeOnly = _gestureDefer.Defer(motionHead, nowDefer, swinging, out bool becameWedged);
                 if (becameWedged)
                 {
-                    string line = $"AcMainThreadQueue: the character's motion queue has had the same motion first for {_gestureDefer.HeadAgeMs(nowDefer)} ms " +
-                                  $"(0x{motionHead.ToInt64():X}): taken as stuck, queued actions ({_ring.Count}) no longer wait for it until it changes.";
+                    string line = _gestureDefer.WedgedBusy
+                        ? $"AcMainThreadQueue: the character's motion queue has not emptied for {_gestureDefer.BusyAgeMs(nowDefer)} ms with no swing " +
+                          $"(R-20261211-215744-dd10): taken as stuck, queued actions ({_ring.Count}) no longer wait for it until it empties or a swing starts."
+                        : $"AcMainThreadQueue: the character's motion queue has had the same motion first for {_gestureDefer.HeadAgeMs(nowDefer)} ms " +
+                          $"(0x{motionHead.ToInt64():X}): taken as stuck, queued actions ({_ring.Count}) no longer wait for it until it changes.";
                     try { RynthLog.Compat(line); } catch { }
                     try { Net.FlightRecorder.Mark(Net.FlightMark.Note, text: line); } catch { }
                 }

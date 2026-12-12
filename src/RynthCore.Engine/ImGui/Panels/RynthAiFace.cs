@@ -72,6 +72,9 @@ internal sealed partial class RynthAiFace : IImGuiPanel
             () => new RynthAiFace());
         // The Loot Editor edits RynthAi's loot profiles and opens from this dashboard.
         LootEditorFace.Register();
+        // The Edit Meta Rule window (the Meta panel's rule editor on its own), opened from the
+        // Classic look's Meta tab (2026-12-12: in place of the Classic Meta Rule window).
+        MetaFace.RegisterRuleWindow();
         // The Map launcher's panel. Registered here (only with RynthAi present, which
         // feeds its data) so engine init needs no new line in EntryPoint.
         DungeonMapFace.Register();
@@ -171,8 +174,15 @@ internal sealed partial class RynthAiFace : IImGuiPanel
     // ── The Classic look (ImGui/Panels/Classic): drawn instead of the dashboard while it's on ──
     private readonly Classic.ClassicDashboard _classic = new();
     private bool _drewClassic;
-    // The dashboard's own size (logical px) while the Classic look is showing, put back when it ends.
-    private static Vector2 _modernSize;
+    /// <summary>The Classic look paints its own background at its own opacity (ClassicKit.Backdrop): the host paints none.</summary>
+    public uint? WindowBackground => _drewClassic ? 0u : null;
+    // The Modern dashboard's size (logical px) as last drawn, saved (RynthAiDashboardState.ModernSize) when the
+    // Classic look takes the window and put back when it ends: the two looks share one window, and the host
+    // keeps only its last size. Not read for a few frames after the switch back, while the window settles.
+    private Vector2 _lastModernSize;
+    private int _modernSettle;
+    // Back from Classic: Modern's width (logical px) for the fit to its content; 0 = the window's width.
+    private float _returnWidth;
 
     /// <summary>
     /// Switches the dashboard between its Modern (compact) and Classic (retail) looks: the title bar
@@ -190,7 +200,17 @@ internal sealed partial class RynthAiFace : IImGuiPanel
                 // Back from Classic: the dashboard's size as it was, then fit to its content.
                 _drewClassic = false;
                 _classic.OnHidden();
-                if (_modernSize.X > 0 && !ImGuiPopOuts.InPopOutFrame) ImGuiPanelHost.RequestSize(Title, _modernSize);
+                if (!ImGuiPopOuts.InPopOutFrame)
+                {
+                    Vector2 modern = RynthAiDashboardState.ModernSize;
+                    float place = Math.Max(0.01f, ImGuiPanelHost.PlacementScale());
+                    // Never saved (the Classic look was on before sizes were kept): the default width.
+                    if (modern.X <= 0) modern = new Vector2(296 * SizeFactor(), ImGuiNET.ImGui.GetWindowSize().Y / place);
+                    ImGuiPanelHost.RequestSize(Title, modern);
+                    // The fit to the content below (same frame) keeps this width, not the Classic window's.
+                    _returnWidth = modern.X;
+                }
+                _modernSettle = 10;
                 _fit = true;
             }
             return false;
@@ -199,8 +219,9 @@ internal sealed partial class RynthAiFace : IImGuiPanel
         {
             _drewClassic = true;
             _drawers.Detach();
-            float place = Math.Max(0.01f, ImGuiPanelHost.PlacementScale());
-            _modernSize = ImGuiNET.ImGui.GetWindowSize() / place;
+            // The size Modern was last drawn at (never this window's size now: shown again with the Classic
+            // look already on, it is the Classic window's).
+            if (_lastModernSize.X > 0) RynthAiDashboardState.SetModernSize(_lastModernSize);
             _classic.OnShown();
         }
         _k = PanelTextScale.Factor(ImGuiFonts.CurrentStep);
@@ -215,6 +236,11 @@ internal sealed partial class RynthAiFace : IImGuiPanel
         if (DrawClassic(view, raw)) return;
         bool minimized = RynthAiDashboardState.Minimized;
         bool popped = ImGuiPopOuts.InPopOutFrame;
+        if (!popped)
+        {
+            if (_modernSettle > 0) _modernSettle--;
+            else _lastModernSize = ImGuiNET.ImGui.GetWindowSize() / Math.Max(0.01f, ImGuiPanelHost.PlacementScale());
+        }
         _view = view;
         _raw = raw;
         uint boxBg = (RynthTheme.BoxBg & 0x00FFFFFF) | ((uint)(view?.PanelAlpha ?? 242) << 24);
@@ -281,6 +307,7 @@ internal sealed partial class RynthAiFace : IImGuiPanel
         if (ImGuiPopOuts.InPopOutFrame) return;
 
         float width = ImGuiNET.ImGui.GetWindowWidth() / place;
+        if (_returnWidth > 0) { width = _returnWidth; _returnWidth = 0; }
         if (_fitK > 0 && _k != _fitK)
         {
             _fit = false;
@@ -389,7 +416,7 @@ internal sealed partial class RynthAiFace : IImGuiPanel
         cx += chipW + chipGap;
         if (IconButton("##chip_classic", new Vector2(cx, cy), chip, PhosphorIcons.Scroll, chipFont, BtnFill, Mute, BtnBord, chipRound))
             SwitchLook(classic: true);
-        SafeImGui.SetItemTooltip("Classic look: the retail-style window with tabs\n(Main, Monsters, Gear, Buffs, Route, Loot, Meta, Tuning).");
+        SafeImGui.SetItemTooltip("Classic look: the classic tabbed window\n(Options, Profiles, Vitals, Monsters, Items, Consumables, Buffs, Route, Meta).");
         cx += chipW + chipGap;
         if (IconButton("##chip_min", new Vector2(cx, cy), chip,
                 minimized ? PhosphorIcons.ArrowsOutLineVertical : PhosphorIcons.ArrowsInLineVertical, chipFont, BtnFill, Mute, BtnBord, chipRound))

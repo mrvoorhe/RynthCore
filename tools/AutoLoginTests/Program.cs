@@ -25,6 +25,7 @@ internal static class Program
         ResetStartsOver();
         SettledInWorld();
         RowPositions();
+        OnLoginCommandsWaitForPlugins();
 
         Console.WriteLine($"{_checks} checks, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -40,6 +41,19 @@ internal static class Program
 
     private static void Same<T>(T expected, T actual, string what) =>
         Check(EqualityComparer<T>.Default.Equals(expected, actual), $"{what}: expected {expected}, got {actual}");
+
+    // R-20261209-100007-2ff5: the launcher's "/ra start" went out 3 s after login, 28 s before
+    // the plugins started, and was lost. The OnLogin commands wait for the plugins, up to a limit.
+    private static void OnLoginCommandsWaitForPlugins()
+    {
+        Same(OnLoginDispatchStep.Wait, OnLoginDispatchGate.Next(pluginsReady: false, waitedMs: 0), "plugins not up: wait");
+        Same(OnLoginDispatchStep.Wait, OnLoginDispatchGate.Next(false, 28_000), "still waiting 28 s on");
+        Same(OnLoginDispatchStep.Dispatch, OnLoginDispatchGate.Next(true, 0), "plugins up at once: dispatch");
+        Same(OnLoginDispatchStep.Dispatch, OnLoginDispatchGate.Next(true, 28_000), "plugins up later: dispatch then");
+        Same(OnLoginDispatchStep.DispatchUnready, OnLoginDispatchGate.Next(false, OnLoginDispatchGate.MaxPluginWaitMs),
+            "never up: dispatch anyway at the limit");
+        Check(OnLoginDispatchGate.MaxPluginWaitMs >= 60_000, "the limit outlasts a slow UI start");
+    }
 
     private static void FirstTickCalls()
     {

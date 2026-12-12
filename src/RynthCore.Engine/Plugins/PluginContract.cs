@@ -1106,7 +1106,8 @@ internal struct RynthCoreAPI
     /// <summary>v100: <c>int GetPlayerPick(uint* objectId, uint* kind)</c>: the player's last pick
     /// (Compatibility\PlayerPicks.cs): kind 1 a selection of the player's own (a click or the selection keys,
     /// never a select through this API), 2 a middle-click on the 3D view (the object under the cursor; the
-    /// selection is unchanged). Returns its sequence number (it grows with every pick, the same object again
+    /// selection is unchanged), 3 the player's Appraise hotkey (v101, 2026-12-11: the object under the mouse, else
+    /// the selection; unchanged). Returns its sequence number (it grows with every pick, the same object again
     /// too; 0 none yet). Any thread. Requires API v100+.</summary>
     public IntPtr GetPlayerPickFn;
     /// <summary>v100: <c>int GetCreatureAttributes(uint objectId, uint* values, uint* enchantBits)</c>: a creature's

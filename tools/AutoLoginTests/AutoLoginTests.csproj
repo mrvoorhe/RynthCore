@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\RynthCore.Engine\Compatibility\AutoLoginPacer.cs" Link="Engine\AutoLoginPacer.cs" />
+    <Compile Include="..\..\src\RynthCore.Engine\Compatibility\OnLoginDispatchGate.cs" Link="Engine\OnLoginDispatchGate.cs" />
   </ItemGroup>
 
 </Project>

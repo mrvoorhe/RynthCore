@@ -25,6 +25,7 @@ internal static class Program
         Speech();
         Classify();
         Routing();
+        NotifyRoutes();
         Formatting();
         Backlog();
         Packing();
@@ -148,6 +149,93 @@ internal static class Program
 
     private static DiscordRoute Route(uint speech, params string[] tabs)
         => new() { SpeechMask = speech, Tabs = tabs };
+
+    // ── Ready-made routes: rare found, Town Crier ───────────────────────
+
+    private static void NotifyRoutes()
+    {
+        static DiscordLineParts Line(string text, int chatType = 0x00)
+        {
+            Check(ChatDiscordLogic.TryClassify(text, chatType, "Alice", out var p), $"classifies: {text}");
+            return p;
+        }
+
+        // The rare matcher, alone.
+        Check(DiscordNotify.TryMatchRare(Line("You have discovered the Pearl of Spirit Drinking!"), "Alice",
+                  out string who, out string item, out bool own) && own && item == "Pearl of Spirit Drinking" && who.Length == 0,
+            "your own find (You ...) matches, with the item");
+        Check(DiscordNotify.TryMatchRare(Line("Alice has discovered the Ruby Rose!"), "Alice", out who, out item, out own)
+              && own && who == "Alice" && item == "Ruby Rose", "your own find by name is yours");
+        Check(DiscordNotify.TryMatchRare(Line("alice has discovered the Ruby Rose!"), "Alice", out _, out _, out own) && own,
+            "your name matches in any case");
+        Check(DiscordNotify.TryMatchRare(Line("Bob of Dereth has discovered the Gelidite Boots!"), "Alice", out who, out item, out own)
+              && !own && who == "Bob of Dereth" && item == "Gelidite Boots", "someone else's find is theirs");
+        Check(DiscordNotify.TryMatchRare(Line("Bob has discovered the Ruby Rose!"), "", out _, out _, out own) && !own,
+            "before login only \"You\" lines are yours");
+        Check(!DiscordNotify.TryMatchRare(Line("Bob says, \"Alice has discovered the Ruby Rose!\"", 0x02), "Alice", out _, out _, out _),
+            "someone saying the line in chat isn't a find");
+        Check(!DiscordNotify.TryMatchRare(Line("You have discovered a new area."), "Alice", out _, out _, out _), "other discoveries don't match");
+        Check(!DiscordNotify.TryMatchRare(Line("You have gained 500 experience."), "Alice", out _, out _, out _), "ordinary lines don't match");
+        foreach (var p in DiscordNotify.RarePatterns)
+            Check(p.Template.Contains("{item}"), $"pattern names the item: {p.Template}");
+        var extra = new RareLinePattern("[Rares] {name} found {item}!");
+        Check(extra.TryMatch("[Rares] Bob found Tusker Fists!", out who, out item) && who == "Bob" && item == "Tusker Fists",
+            "a new pattern row is a template, brackets and all");
+
+        // Rare routes: own only by default, everyone when ticked.
+        var rare = ChatDiscordLogic.NewNotifyRoute(DiscordRoute.KindRare);
+        Check(rare.Kind == DiscordRoute.KindRare && rare.IsNotify && rare.Name == "Rare found", "the rare route is ready-made");
+        Check(!rare.Enabled && !rare.HasSecret && !rare.RareEveryone, "a new rare route is off, has no webhook and is own-only");
+        Check(rare.SpeechMask == 0 && rare.Tabs.Length == 0, "a ready-made route ticks no channels or tabs");
+        Check(ChatDiscordLogic.Takes(rare, Line("You have discovered the Ruby Rose!"), "Alice", _ => true, out string l1) && l1 == "Rare",
+            "the rare route takes your find, labelled Rare");
+        Check(!ChatDiscordLogic.Takes(rare, Line("Bob has discovered the Ruby Rose!"), "Alice", _ => true, out _),
+            "own-only skips other players' finds");
+        Check(!ChatDiscordLogic.Takes(rare, Line("Bob tells you, \"hi\"", 0x03), "Alice", _ => true, out _),
+            "the rare route takes no chat, whatever tabs it would show in");
+        rare.RareEveryone = true;
+        Check(ChatDiscordLogic.Takes(rare, Line("Bob has discovered the Ruby Rose!"), "Alice", _ => true, out _),
+            "everyone's finds when ticked");
+
+        // Town Crier routes.
+        var crier = ChatDiscordLogic.NewNotifyRoute(DiscordRoute.KindTownCrier);
+        Check(!crier.Enabled && crier.Name == "Town Crier", "a new Town Crier route is off");
+        Check(ChatDiscordLogic.Takes(crier, Line("Town Crier says, \"Hear ye! The Shadows return!\"", 0x02), "Alice", _ => false,
+                  out string l2) && l2 == "Town Crier", "the Town Crier route takes what a Town Crier says");
+        Check(ChatDiscordLogic.Takes(crier, Line("Town Crier tells you, \"Seek the old stones\"", 0x03), "Alice", _ => false, out _),
+            "and what one tells you");
+        Check(ChatDiscordLogic.Takes(crier, Line("Holtburg Town Crier says, \"news\"", 0x02), "Alice", _ => false, out _),
+            "a longer NPC name with Town Crier in it counts");
+        Check(!ChatDiscordLogic.Takes(crier, Line("Bob says, \"Town Crier said hi\"", 0x02), "Alice", _ => false, out _),
+            "a player mentioning the Town Crier doesn't");
+        Check(!ChatDiscordLogic.Takes(crier, Line("The Town Crier is here."), "Alice", _ => false, out _), "plain text doesn't");
+        Check(!ChatDiscordLogic.Takes(crier, Line("You have discovered the Ruby Rose!"), "Alice", _ => false, out _),
+            "the Town Crier route skips rares");
+
+        // A chat route is unchanged by Takes.
+        var chat = Route(DiscordRoute.DefaultSpeechMask());
+        Check(!chat.IsNotify && ChatDiscordLogic.Takes(chat, Line("Bob tells you, \"hi\"", 0x03), "Alice", _ => false, out string l3)
+              && l3 == "Tell", "chat routes route as before");
+        Check(!ChatDiscordLogic.Takes(chat, Line("You have discovered the Ruby Rose!"), "Alice", _ => false, out _),
+            "chat routes don't pick up rares on their own");
+
+        // Saved and loaded.
+        var odd = new DiscordRoute { Kind = " TownCrier " };
+        ChatDiscordStore.NormalizeRoute(odd);
+        Check(odd.Kind == DiscordRoute.KindTownCrier, "kinds normalise");
+        var bad = new DiscordRoute { Kind = "nonsense" };
+        ChatDiscordStore.NormalizeRoute(bad);
+        Check(bad.Kind == DiscordRoute.KindChat, "unknown kinds are chat routes");
+        var set = new ChatDiscordSettings { Routes = new[] { rare, crier } };
+        var back = System.Text.Json.JsonSerializer.Deserialize(ChatDiscordStore.Serialize(set), ChatDiscordJsonContext.Default.ChatDiscordSettings)!;
+        ChatDiscordStore.Normalize(back);
+        Check(back.Routes.Length == 2 && back.Routes[0].Kind == DiscordRoute.KindRare && back.Routes[0].RareEveryone
+              && back.Routes[1].Kind == DiscordRoute.KindTownCrier && !back.Routes[1].Enabled, "kind and options survive a save");
+        Check(back.Routes[0].SpeechMask == 0, "a saved ready-made route keeps no channels (not the defaults)");
+        var old = System.Text.Json.JsonSerializer.Deserialize("{\"routes\":[{\"name\":\"x\"}]}", ChatDiscordJsonContext.Default.ChatDiscordSettings)!;
+        ChatDiscordStore.Normalize(old);
+        Check(old.Routes[0].Kind == DiscordRoute.KindChat, "routes saved before kinds are chat routes");
+    }
 
     // ── Discord text ─────────────────────────────────────────────────────
 

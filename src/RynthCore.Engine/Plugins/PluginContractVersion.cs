@@ -97,5 +97,12 @@ internal static class PluginContractVersion
     /// <summary>The API version with GetPlayerPick and GetCreatureAttributes.</summary>
     public const uint PlayerPick = 100;
 
-    public const uint Current = 100;
+    // v101: no table change. GetPlayerPick reports kind 3 (Hotkey): the player's "Appraise the selected / hovered
+    //      object" hotkey (Settings > Hotkeys; the object under the mouse, else the selection). A plugin that lets the
+    //      player turn the middle-click off (RynthDefective's Appraisal trigger) needs this engine, or the player is
+    //      left with no way to appraise. The SDK's HasAppraiseHotkey (2026-12-11).
+    /// <summary>The API version whose GetPlayerPick reports the Appraise hotkey (kind 3).</summary>
+    public const uint AppraiseHotkey = 101;
+
+    public const uint Current = 101;
 }
