@@ -1092,10 +1092,14 @@ internal static partial class PluginManager
                 int eat = 0;
                 IntPtr eatPtr = new(&eat);
 
+                // RynthChat hears the line last, after every plugin that may eat it (ChatDispatchOrder).
+                for (int pass = 0; pass < ChatDispatchOrder.Passes; pass++)
                 for (int i = 0; i < _plugins.Count; i++)
                 {
                     var plugin = _plugins[i];
                     if (!plugin.Initialized || plugin.Failed)
+                        continue;
+                    if (ChatDispatchOrder.PassOf(plugin.DisplayName, plugin.FileName) != pass)
                         continue;
 
                     try
@@ -1890,10 +1894,14 @@ internal static partial class PluginManager
                     IntPtr eatPtr = new(&eat);
                     bool threw = false;
 
+                    // RynthChat hears the line last, after every plugin that may eat it (ChatDispatchOrder).
+                    for (int pass = 0; pass < ChatDispatchOrder.Passes; pass++)
                     for (int i = 0; i < _plugins.Count; i++)
                     {
                         var plugin = _plugins[i];
                         if (!plugin.Initialized || plugin.Failed)
+                            continue;
+                        if (ChatDispatchOrder.PassOf(plugin.DisplayName, plugin.FileName) != pass)
                             continue;
 
                         LoadedPlugin? outer = EnterDispatch(plugin);
