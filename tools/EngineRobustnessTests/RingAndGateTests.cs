@@ -13,6 +13,8 @@ internal static partial class Program
         RingTakesAStopWhenFullOfStarts();
         GestureDeferWaitsForAPlayingMotion();
         GestureDeferStopsWaitingOnAStuckMotion();
+        GestureDeferHeldTimeIsNotLateness();
+        GestureDeferStopsWaitingOnABusyListWithNoSwing();
         RingRefusesStartsDuringATransition();
         RingStopRunsFirstAfterTheWindow();
         CastStopFindsAnOutOfOrderStop();
@@ -58,7 +60,7 @@ internal static partial class Program
         Check(r.Defer(0x200, 3_450, out bool w1) && !w1, "the next swing: still waiting, not stuck");
         Check(!r.Defer(0x300, 3_502, out bool w2) && !w2, "the wait is 2.5 s at most: then the ring runs (not stuck)");
         Check(r.Defer(0x400, 3_503, out _), "and a new wait starts");
-        r.RingEmptied();
+        r.RingEmptied(3_600);
         Check(r.Defer(0x500, 7_000, out _), "after the ring emptied, a full wait again");
     }
 
@@ -80,6 +82,96 @@ internal static partial class Program
         Check(r.Defer(0x200, 20_000, out _) && !r.Wedged, "a new motion at the head: waited on again");
         Check(!r.Defer(0, 20_100, out _) && !r.Wedged, "an empty list clears it");
         Check(r.Defer(0x200, 20_200, out _), "the same pointer coming back after an empty read is a new motion");
+    }
+
+    // R-20261211-215744-dd10: the list stayed non-empty after the fight with no swing, its head
+    // changing on every burst the ring sent, so it waited 2.5 s at a time for 77 s.
+    private static void GestureDeferStopsWaitingOnABusyListWithNoSwing()
+    {
+        _case = "gesture defer busy, no swing";
+        var r = new GestureDeferRule(2_500);
+        // The fight: swing after swing, the attack flag set now and then. The old waits hold.
+        nint head = 0x100;
+        int fightWaits = 0;
+        long last = 0;
+        for (long t = 0; t < 30_000; t += 33, head += 4)
+        {
+            bool swing = (t / 1_000) % 2 == 0;   // set half of each second
+            if (swing) last = t;
+            if (r.Defer(head, t, swing, out bool w)) fightWaits++;
+            Check(!w, $"a fight with swings is never taken as stuck (t={t})");
+        }
+        Check(fightWaits > 0 && !r.Wedged, "swings keep the waits");
+
+        // After the last kill: no swing, the head changes each burst.
+        bool wedgedAt = false;
+        long when = 0;
+        int waitsAfter = 0;
+        for (long t = 30_000; t < 60_000; t += 33, head += 4)
+        {
+            bool d = r.Defer(head, t, false, out bool w);
+            if (w && !wedgedAt) { wedgedAt = true; when = t; }
+            if (wedgedAt && d) waitsAfter++;
+        }
+        Check(wedgedAt && r.WedgedBusy, "a list busy with no swing is taken as stuck");
+        Check(when - last > 2_500 && when - last < 2_600, $"once no swing has been read for 2.5 s (took {when - last} ms)");
+        Check(waitsAfter == 0, $"and the ring no longer waits on it ({waitsAfter} waits)");
+
+        Check(r.Defer(head, 60_000, true, out _) && !r.Wedged, "a swing starts: waited on again");
+        Check(!r.Defer(0, 60_100, false, out _) && !r.Wedged, "an empty list clears everything");
+
+        // Unknown attack flag: only the stuck-head rule, as before.
+        var u = new GestureDeferRule(2_500);
+        bool any = false;
+        for (long t = 0; t < 20_000; t += 33, head += 4) { u.Defer(head, t, null, out bool w); any |= w; }
+        Check(!any && !u.Wedged, "with the attack flag unreadable a changing head is still waited on");
+
+        // A short busy list (a cast, a use) is waited on as before.
+        var c = new GestureDeferRule(2_500);
+        Check(c.Defer(0x900, 0, false, out _), "a cast's gesture: the ring waits");
+        Check(c.Defer(0x904, 2_000, false, out bool cw) && !cw, "2 s into it: still waiting, not stuck");
+    }
+
+    // R-20261209-002250-6372: a busy motion list with a new head each time held every wait to the
+    // 2.5 s cap; each SetAutoRun(on) was then older than 1.5 s and dropped, so the character
+    // couldn't walk. The held time no longer counts toward a start's age.
+    private static void GestureDeferHeldTimeIsNotLateness()
+    {
+        _case = "gesture defer held time";
+        var r = new GestureDeferRule(2_500);
+        Check(r.HeldTotalMs == 0, "nothing held yet");
+        long stamp = r.HeldTotalMs;                       // a SetAutoRun(on) queued at t=1000
+        long t = 1_000;
+        nint head = 0x100;
+        bool ran = false;
+        while (t <= 3_600)
+        {
+            if (!r.Defer(head, t, out _)) { ran = true; break; }
+            head += 0x10;                                 // the head moves on: not a wedge
+            t += 33;
+        }
+        Check(ran && t > 3_500 && t < 3_600, $"a wait with the head changing runs to the cap (ran at {t})");
+        long age = t - 1_000;
+        long held = r.HeldTotalMs - stamp;
+        Check(held >= 2_450 && held <= age, $"the held time is counted ({held} ms of {age})");
+        Check(age > 1_500, "its age alone is over the 1.5 s limit");
+        Check(!GestureDeferRule.StartIsStale(age, held, 1_500, 4_000), "but held time left out: the start runs");
+        Check(GestureDeferRule.StartIsStale(1_600, 0, 1_500, 4_000), "a start late for its own sake (nothing held) is dropped as before");
+        Check(!GestureDeferRule.StartIsStale(1_400, 0, 1_500, 4_000), "a start under the limit runs");
+        Check(GestureDeferRule.StartIsStale(4_100, 4_100, 1_500, 4_000), "over the hard limit it is dropped however long it was held");
+        Check(!GestureDeferRule.StartIsStale(1_000, 5_000, 1_500, 4_000), "held time over the age is clamped");
+
+        // An entry queued after the wait ended gets no credit for it.
+        long stamp2 = r.HeldTotalMs;
+        Check(!r.Defer(0, t + 100, out _), "the list empties");
+        Check(r.HeldTotalMs - stamp2 == 0, "no held time while nothing waits");
+        // A gap with no drains after an empty read isn't counted either.
+        Check(r.Defer(0x900, t + 5_000, out _), "a new wait");
+        Check(r.HeldTotalMs - stamp2 == 0, "the gap before it isn't held time");
+        r.RingEmptied(t + 5_100);
+        Check(r.HeldTotalMs - stamp2 == 100, $"the 100 ms wait is ({r.HeldTotalMs - stamp2})");
+        r.Unread(t + 9_000);
+        Check(r.HeldTotalMs - stamp2 == 100, "nothing counted after the ring emptied");
     }
 
     private static void RingTakesAStopWhenFullOfStarts()
@@ -414,9 +506,9 @@ internal static partial class Program
         // No portal flag, no landblock change, alive: only the message.
         s.Sample(2016, false, false, 0xA9B4);
         Check(s.InTransition(2000 + WorldTransitionState.SettleMs - 1), "held for the full settle on the message alone");
-        Check(s.Decide(3000, 2500, false) == WorldTransitionState.Verdict.Hold, "queued work held");
-        Check(!s.InTransition(2000 + WorldTransitionState.SettleMs), "window ends 5 s after it");
-        Check(s.Decide(2000 + WorldTransitionState.SettleMs, 2500, false) == WorldTransitionState.Verdict.Drop, "then stale work is dropped");
+        Check(s.Decide(2000 + WorldTransitionState.SettleMs / 2, 2000 + WorldTransitionState.SettleMs / 4, false) == WorldTransitionState.Verdict.Hold, "queued work held");
+        Check(!s.InTransition(2000 + WorldTransitionState.SettleMs), "window ends SettleMs after it");
+        Check(s.Decide(2000 + WorldTransitionState.SettleMs, 2000 + WorldTransitionState.SettleMs / 4, false) == WorldTransitionState.Verdict.Drop, "then stale work is dropped");
         Check(!s.OnTeleportMessage(1500), "an older message never shortens a running window");
     }
 

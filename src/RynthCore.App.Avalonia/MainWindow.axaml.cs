@@ -291,6 +291,12 @@ internal partial class MainWindow : Window
             _settings.AutoUpdatePlugins = AutoUpdatePluginsCheckBox.IsChecked == true;
             SaveSettings();
         };
+        AutoUpdateNavDataCheckBox.IsChecked = _settings.AutoUpdateNavData;
+        AutoUpdateNavDataCheckBox.IsCheckedChanged += (_, _) =>
+        {
+            _settings.AutoUpdateNavData = AutoUpdateNavDataCheckBox.IsChecked == true;
+            SaveSettings();
+        };
         UsageStatsWhatText.Text = UsageStatsDialog.WhatIsSent;
         UsageStatsNeverText.Text = UsageStatsDialog.NeverSent;
         UsageStatsStopText.Text = UsageStatsDialog.HowToStop;
@@ -412,6 +418,10 @@ internal partial class MainWindow : Window
         AllowMultipleClientsCheckBox.IsChecked = _settings.AllowMultipleClients;
         SkipIntroVideosCheckBox.IsChecked = _settings.SkipIntroVideos;
         SkipLoginLogosCheckBox.IsChecked = _settings.SkipLoginLogos;
+        EnableDxvkCheckBox.IsChecked = _settings.EnableDxvk;
+        RefreshDxvkCacheStatus();
+        EnableDxvkCheckBox.IsCheckedChanged += OnEnableDxvkChanged;
+        FetchDxvkButton.Click += async (_, _) => await FetchDxvkAsync();
         AutoLaunchHeaderCheckBox.IsChecked = _settings.AutoLaunch;
         AutoInjectAfterLaunchCheckBox.IsChecked = _settings.AutoInjectAfterLaunch;
         WatchForAcStartCheckBox.IsChecked = _settings.WatchForAcStart;
@@ -1706,11 +1716,95 @@ internal partial class MainWindow : Window
         }
     }
 
+    private bool _dxvkUiUpdating;
+
+    private void RefreshDxvkCacheStatus()
+    {
+        if (DxvkCacheStatusText == null)
+            return;
+        DxvkCacheStatusText.Text = DxvkPackageService.Default.DescribeCache().Text;
+    }
+
+    /// <summary>Enable ticked or cleared. Ticking with no verified cached copy is the one place besides the
+    /// Fetch button that downloads (an explicit user action, pinned release only); a launch never does.</summary>
+    private async void OnEnableDxvkChanged(object? sender, global::Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_dxvkUiUpdating)
+            return;
+        bool enable = EnableDxvkCheckBox.IsChecked == true;
+        string acPath = AcClientPathTextBox.Text?.Trim() ?? _settings.AcClientPath;
+        try
+        {
+            if (enable && !DxvkPackageService.Default.IsCacheValid)
+            {
+                AppendActivity($"DXVK enabled - no verified copy yet, fetching the pinned DXVK {DxvkPackageService.Pinned.Version} from github.com...");
+                DxvkFetchResult fetched = await RunDxvkFetchAsync();
+                if (!fetched.Success)
+                {
+                    // Nothing was installed: don't leave the box ticked on a setting that cannot work.
+                    _dxvkUiUpdating = true;
+                    EnableDxvkCheckBox.IsChecked = false;
+                    _dxvkUiUpdating = false;
+                    _settings.EnableDxvk = false;
+                    SaveSettings();
+                    return;
+                }
+            }
+
+            _settings.EnableDxvk = enable;
+            SaveSettings();
+            DxvkPackageService.Default.ApplyToClient(acPath, enable, AppendActivity);
+            RefreshDxvkCacheStatus();
+            AppendActivity(enable
+                ? "DXVK on - relaunch AC clients to load the drop-in d3d9.dll."
+                : "DXVK off - relaunch AC clients to return to the system d3d9.");
+        }
+        catch (Exception ex)
+        {
+            AppendActivity($"DXVK: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private async Task FetchDxvkAsync()
+    {
+        try
+        {
+            AppendActivity($"Fetching the pinned DXVK {DxvkPackageService.Pinned.Version} from github.com...");
+            DxvkFetchResult result = await RunDxvkFetchAsync();
+            if (result.Success && EnableDxvkCheckBox.IsChecked == true)
+            {
+                string acPath = AcClientPathTextBox.Text?.Trim() ?? _settings.AcClientPath;
+                DxvkPackageService.Default.ApplyToClient(acPath, enable: true, AppendActivity);
+                AppendActivity("DXVK applied to the current AC client path (relaunch clients).");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendActivity($"DXVK fetch failed: {ex.Message}");
+        }
+    }
+
+    private async Task<DxvkFetchResult> RunDxvkFetchAsync()
+    {
+        FetchDxvkButton.IsEnabled = false;
+        try
+        {
+            DxvkFetchResult result = await DxvkPackageService.Default.FetchAsync(new Progress<string>(AppendActivity));
+            RefreshDxvkCacheStatus();
+            return result;
+        }
+        finally
+        {
+            FetchDxvkButton.IsEnabled = true;
+        }
+    }
+
     private void SaveLaunchBehavior(bool appendActivity = true)
     {
         _settings.AllowMultipleClients = AllowMultipleClientsCheckBox.IsChecked == true;
         _settings.SkipIntroVideos = SkipIntroVideosCheckBox.IsChecked == true;
         _settings.SkipLoginLogos = SkipLoginLogosCheckBox.IsChecked == true;
+        _settings.EnableDxvk = EnableDxvkCheckBox.IsChecked == true;
         _settings.AutoLaunch = AutoLaunchHeaderCheckBox.IsChecked == true;
         _settings.AutoInjectAfterLaunch = AutoInjectAfterLaunchCheckBox.IsChecked == true;
         _settings.WatchForAcStart = WatchForAcStartCheckBox.IsChecked == true;
@@ -1963,10 +2057,11 @@ internal partial class MainWindow : Window
         try
         {
             SetOperationState(true);
-            // acclient's own settings (multiple clients, intro videos); nothing a Headless launch reads.
-            // Intro videos are per install folder, so once per distinct client.
+            // acclient's own settings (multiple clients, intro videos, the opt-in DXVK d3d9.dll);
+            // nothing a Headless launch reads. Per install folder, so once per distinct client.
             foreach (string clientPath in DistinctClientPaths(accountsToLaunch.Where(a => a.InjectionMode != InjectionMode.Headless), clientPaths))
-                _launchSettings.Apply(clientPath, _settings.AllowMultipleClients, _settings.SkipIntroVideos, AppendActivity);
+                _launchSettings.Apply(clientPath, _settings.AllowMultipleClients, _settings.SkipIntroVideos,
+                    _settings.EnableDxvk, AppendActivity);
             AppendActivity($"Preparing {launchLabel}.");
             HashSet<string> activeAccountKeys = GetActiveAccountKeys();
 
@@ -3083,9 +3178,12 @@ internal partial class MainWindow : Window
             if (_updateCheck.HoldEnded)
                 EndRollbackHold($"RynthCore {_updateCheck.Manifest.Version} is out: updates are back on after the rollback.");
             // After Roll back, the release the player left isn't installed again by itself (RynthUpdater.Rollback.cs).
-            if (_settings.AutoUpdatePlugins && !_updateCheck.Held && (_updateCheck.PluginsToUpdate.Any() || _updateCheck.Companions.Count > 0
-                                                || (_updateCheck.NavDataUpdateAvailable && !_navDataCancelledThisSession)))
-                await ApplyPluginUpdatesAsync(automatic: true);
+            // The map has its own setting: it can update by itself while plugins wait for the button.
+            AutoUpdatePolicy.Plan auto = AutoUpdatePolicy.Decide(_settings.AutoUpdatePlugins, _settings.AutoUpdateNavData, _updateCheck.Held,
+                _updateCheck.PluginsToUpdate.Any() || _updateCheck.Companions.Count > 0,
+                _updateCheck.NavDataUpdateAvailable, _navDataCancelledThisSession);
+            if (auto.Any)
+                await ApplyPluginUpdatesAsync(automatic: true, plugins: auto.Plugins, navData: auto.NavData);
             SendUsageReportIfDue();   // opt-in only, at most once a day, never awaited
         }
         catch (Exception ex)
@@ -3465,32 +3563,36 @@ internal partial class MainWindow : Window
     /// <summary>
     /// Plugin updates, companions and the RynthNav map, under one progress display. Cancel stops
     /// the download in progress; what finished before it stays finished, nothing is half-installed.
+    /// An automatic run passes what AutoUpdatePolicy allowed (the map alone, say); the button installs all.
     /// </summary>
-    private async Task ApplyPluginUpdatesAsync(bool automatic)
+    private async Task ApplyPluginUpdatesAsync(bool automatic, bool plugins = true, bool navData = true)
     {
         if (!automatic) _navDataCancelledThisSession = false;
         try
         {
             await RunDownloadAsync(async (progress, ct) =>
             {
-                foreach (string done in await _updater.UpdatePluginsAsync(_updateCheck!, progress, ct))
+                if (plugins)
                 {
-                    _pluginsUpdatedThisSession.Add(done);
-                    AppendActivity($"Plugin updated: {done}. Running clients keep their version; it loads the next time AC starts.");
+                    foreach (string done in await _updater.UpdatePluginsAsync(_updateCheck!, progress, ct))
+                    {
+                        _pluginsUpdatedThisSession.Add(done);
+                        AppendActivity($"Plugin updated: {done}. Running clients keep their version; it loads the next time AC starts.");
+                    }
+                    // Plugins split out of one the player has (RynthLua from RynthAi): installed and added.
+                    bool added = false;
+                    foreach (var c in await _updater.InstallCompanionsAsync(_updateCheck!, progress, ct))
+                    {
+                        added |= PluginListEdits.Add(_pluginDllPaths, c.Path);
+                        _pluginsUpdatedThisSession.Add($"{c.Entry.Name} (new)");
+                        AppendActivity($"Plugin added: {c.Entry.Name} ({c.Reason}), {c.Path}. It loads the next time AC starts.");
+                    }
+                    if (added) SavePluginDllPaths();
                 }
-                // Plugins split out of one the player has (RynthLua from RynthAi): installed and added.
-                bool added = false;
-                foreach (var c in await _updater.InstallCompanionsAsync(_updateCheck!, progress, ct))
-                {
-                    added |= PluginListEdits.Add(_pluginDllPaths, c.Path);
-                    _pluginsUpdatedThisSession.Add($"{c.Entry.Name} (new)");
-                    AppendActivity($"Plugin added: {c.Entry.Name} ({c.Reason}), {c.Path}. It loads the next time AC starts.");
-                }
-                if (added) SavePluginDllPaths();
                 // RynthNav's map (only with RynthNav in the plugin list). Separate from the
                 // plugins: a failure here (disk space, a client holding the folder) leaves the plugin
                 // updates done and is reported on its own.
-                if (_updateCheck!.NavDataUpdateAvailable && !(automatic && _navDataCancelledThisSession))
+                if (navData && _updateCheck!.NavDataUpdateAvailable && !(automatic && _navDataCancelledThisSession))
                 {
                     try
                     {

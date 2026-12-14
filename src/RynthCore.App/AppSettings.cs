@@ -18,6 +18,14 @@ internal sealed class AppSettings
     public bool AllowMultipleClients { get; set; } = true;
     public bool SkipIntroVideos { get; set; } = true;
     public bool SkipLoginLogos { get; set; } = true;
+
+    /// <summary>
+    /// Opt-in (Silentkelpie's launcher toggle). When true, each launch puts the PINNED, hash-verified
+    /// DXVK x86 <c>d3d9.dll</c> next to <see cref="AcClientPath"/> and takes it out again when false.
+    /// Off by default. The package is downloaded only on the user's request
+    /// (<see cref="DxvkPackageService"/>), into &lt;RynthCore&gt;\Runtime\dxvk\.
+    /// </summary>
+    public bool EnableDxvk { get; set; }
     public bool AutoLaunch { get; set; }
     public bool AutoInjectAfterLaunch { get; set; } = true;
     public bool WatchForAcStart { get; set; }
@@ -38,6 +46,11 @@ internal sealed class AppSettings
     /// check finds them. Safe mid-session: running clients keep the version they started
     /// with; the new one loads on the next AC start. Core updates always ask first.
     public bool AutoUpdatePlugins { get; set; } = true;
+
+    /// When true (default; a missing key loads as on), the launcher installs a newer RynthNav map
+    /// (NavData) as soon as a check finds one, even with AutoUpdatePlugins off. The Update plugins
+    /// button installs it either way.
+    public bool AutoUpdateNavData { get; set; } = true;
 
     /// "Help improve RynthCore": one anonymous usage report a day (see the launcher's
     /// UsageStats.cs for exactly what is sent). OFF unless the player turns it on.

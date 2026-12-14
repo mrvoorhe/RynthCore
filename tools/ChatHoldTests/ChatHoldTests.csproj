@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\RynthCore.Engine\Compatibility\IncomingChatHold.cs" Link="Engine\IncomingChatHold.cs" />
+    <Compile Include="..\..\src\RynthCore.Engine\Plugins\ChatDispatchOrder.cs" Link="Engine\ChatDispatchOrder.cs" />
   </ItemGroup>
 
 </Project>

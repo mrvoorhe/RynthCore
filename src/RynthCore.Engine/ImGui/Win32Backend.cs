@@ -482,22 +482,22 @@ internal static unsafe class Win32Backend
     public static Action? OnChatCaptureActivated;
     /// <summary>Fired for each printable character (≥ 0x20) while capture is active.</summary>
     public static Action<char>? OnChatChar;
-    /// <summary>Fired on VK_BACK while capture is active.</summary>
-    public static Action? OnChatBackspace;
-    /// <summary>Fired on VK_DELETE while capture is active.</summary>
-    public static Action? OnChatDelete;
+    /// <summary>Fired on VK_BACK while capture is active; the argument is Ctrl (delete a word).</summary>
+    public static Action<bool>? OnChatBackspace;
+    /// <summary>Fired on VK_DELETE while capture is active; the argument is Ctrl (delete a word).</summary>
+    public static Action<bool>? OnChatDelete;
     /// <summary>Fired on VK_RETURN while capture is active (ChatCaptureActive already false).</summary>
     public static Action? OnChatSend;
     /// <summary>Fired on VK_ESCAPE while capture is active (ChatCaptureActive already false).</summary>
     public static Action? OnChatCancel;
-    /// <summary>Fired on VK_LEFT while capture is active.</summary>
-    public static Action? OnChatLeft;
-    /// <summary>Fired on VK_RIGHT while capture is active.</summary>
-    public static Action? OnChatRight;
-    /// <summary>Fired on VK_HOME while capture is active.</summary>
-    public static Action? OnChatHome;
-    /// <summary>Fired on VK_END while capture is active.</summary>
-    public static Action? OnChatEnd;
+    /// <summary>Fired on VK_LEFT while capture is active; the arguments are Shift (select) and Ctrl (by word).</summary>
+    public static Action<bool, bool>? OnChatLeft;
+    /// <summary>Fired on VK_RIGHT while capture is active; the arguments are Shift (select) and Ctrl (by word).</summary>
+    public static Action<bool, bool>? OnChatRight;
+    /// <summary>Fired on VK_HOME while capture is active; the argument is Shift (select to the start).</summary>
+    public static Action<bool>? OnChatHome;
+    /// <summary>Fired on VK_END while capture is active; the argument is Shift (select to the end).</summary>
+    public static Action<bool>? OnChatEnd;
     /// <summary>Fired on VK_UP while capture is active (history previous).</summary>
     public static Action? OnChatUp;
     /// <summary>Fired on VK_DOWN while capture is active (history next).</summary>
@@ -508,6 +508,8 @@ internal static unsafe class Win32Backend
     public static Action? OnChatCopy;
     /// <summary>Fired on Ctrl+X while capture is active.</summary>
     public static Action? OnChatCut;
+    /// <summary>Fired on Ctrl+A while capture is active: selects the whole input line.</summary>
+    public static Action? OnChatSelectAll;
     /// <summary>
     /// Ctrl+C / Ctrl+Insert, typing in RynthChat or not: copies the text selected in a chat
     /// window and returns true, or returns false when none is selected (then the key does what
@@ -811,9 +813,18 @@ internal static unsafe class Win32Backend
                 return IntPtr.Zero;
             }
 
+            // A monitor added or removed (WM_DISPLAYCHANGE and friends), and the player's own resize of
+            // the game window: noted only; the look runs once the burst is over (UI/DisplayLayoutWatch).
+            UI.DisplayLayoutWatch.OnGameMessage(msg, wParam);
+
             // Diag (diag/logoff-origin): ring of recent key/click/focus/close messages,
             // dumped when the client requests a logoff. Filters first; never throws.
             Compatibility.LogoffOriginProbe.RecordWndMsg(msg, wParam, lParam, synthetic: false);
+            // The player's own buttons and keys: a selection right after one is theirs (PlayerPicks, API v100).
+            // Keys typed into a text box (RynthChat's line, a RynthCore box, AC's chat entry) don't count.
+            if (msg is not (WM_KEYDOWN or WM_SYSKEYDOWN)
+                || (!ChatCaptureActive && ImGuiTextFocus.ActiveOwner == null && Compatibility.AcKeyboardFocus.HasTextFocus() != true))
+                Compatibility.PlayerPicks.NoteWndMsg(msg);
 
             // ── User clicked X / Alt+F4 on AC window — tear our overlay down NOW ──
             // AC's own shutdown takes 20-30 s (network logout, save, etc.) before
@@ -927,14 +938,16 @@ internal static unsafe class Win32Backend
                     if      ((ctrl && vk == 'V') || (shift && !ctrl && vk == VK_INSERT)) { OnChatPaste?.Invoke(); }
                     else if (ctrl && (vk == 'C' || vk == VK_INSERT))                     { if (OnChatSelectionCopy?.Invoke() != true) OnChatCopy?.Invoke(); }
                     else if (ctrl && vk == 'X')                                          { OnChatCut?.Invoke(); }
+                    else if (ctrl && vk == 'A')                                          { OnChatSelectAll?.Invoke(); }
                     else if (vk == VK_RETURN && !IsExtendedKey(lParam))  { ChatCaptureActive = false; _swallowEnterTail = true; PostMessage(_gameHwnd, WM_RYNTHCORE_CHAT, IntPtr.Zero, IntPtr.Zero); }
                     else if (vk == VK_ESCAPE)  { ChatCaptureActive = false; _swallowEnterTail = true; OnChatCancel?.Invoke(); }
-                    else if (vk == VK_BACK)    { OnChatBackspace?.Invoke(); }
-                    else if (vk == VK_DELETE)  { OnChatDelete?.Invoke(); }
-                    else if (vk == VK_LEFT)    { OnChatLeft?.Invoke(); }
-                    else if (vk == VK_RIGHT)   { OnChatRight?.Invoke(); }
-                    else if (vk == VK_HOME)    { OnChatHome?.Invoke(); }
-                    else if (vk == VK_END)     { OnChatEnd?.Invoke(); }
+                    // Shift selects and Ctrl goes by word, as in a text box (report R-20261208-173730-db55).
+                    else if (vk == VK_BACK)    { OnChatBackspace?.Invoke(ctrl); }
+                    else if (vk == VK_DELETE)  { OnChatDelete?.Invoke(ctrl); }
+                    else if (vk == VK_LEFT)    { OnChatLeft?.Invoke(shift, ctrl); }
+                    else if (vk == VK_RIGHT)   { OnChatRight?.Invoke(shift, ctrl); }
+                    else if (vk == VK_HOME)    { OnChatHome?.Invoke(shift); }
+                    else if (vk == VK_END)     { OnChatEnd?.Invoke(shift); }
                     else if (vk == VK_UP)      { OnChatUp?.Invoke(); }
                     else if (vk == VK_DOWN)    { OnChatDown?.Invoke(); }
                 }
@@ -1138,6 +1151,11 @@ internal static unsafe class Win32Backend
             // The wheel over a click-through panel that zooms with it (it was queued for ImGui above).
             if (_wheelToUi && (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL))
                 return IntPtr.Zero;
+
+            // A middle-click on the 3D view (on its way to AC; RynthCore's windows didn't take it): the
+            // object under the cursor for plugins, AC's selection untouched (SmartBoxMouseHooks, API v100).
+            if (msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP || msg == WM_MBUTTONDBLCLK || msg == WM_MOUSEMOVE)
+                Compatibility.SmartBoxMouseHooks.OnGameMouse(msg, lParam);
 
             // An ImGui text box is being typed in (io.WantTextInput): keep keys from
             // the game, except key-ups. A key held before the click must still get

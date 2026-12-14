@@ -22,6 +22,13 @@
 //  line: there is one chat entry (Enter, the typed line, the Tell button), and
 //  it stays here.
 //
+//  Minimal mode (2026-11-28, the gear's "Minimal mode", ChatMinimalTop and
+//  UI/Data/ChatMinimal.cs): the top (tabs or channel button, search, the
+//  buttons, the drawer's tab, and the host's header and frame) isn't drawn
+//  unless Ctrl is held, so only the lines and the input line show. Its room
+//  is kept (laid out, not drawn), so the lines don't move when Ctrl is pressed
+//  or let go.
+//
 //  The panel has no strip under the body for the resize grip (PanelSpec.
 //  GripInBody): the input row stops short of the bottom-right corner by
 //  ImGuiPanelHost.BodyGripReserve and the host draws the grip there.
@@ -73,6 +80,8 @@ internal sealed class ChatFace : IImGuiPanel
     private float _inputScroll;
 
     private bool _openSettings;
+    /// <summary>The Line colours button was clicked: open its popup (2026-12-02).</summary>
+    private bool _openColours;
     /// <summary>A line colour changed and isn't saved yet (saved once the picker is let go).</summary>
     private bool _coloursDirty;
     /// <summary>The Chat history slider's value while it's held (0: not held).</summary>
@@ -80,7 +89,12 @@ internal sealed class ChatFace : IImGuiPanel
     /// <summary>The Player chat history slider's value while it's held (0: not held).</summary>
     private int _playerHistoryEdit;
 
-    public bool ClickThrough => ChatModel.CtrlGatedClickThrough && !ImGuiNET.ImGui.GetIO().KeyCtrl;
+    public bool ClickThrough => (ChatModel.CtrlGatedClickThrough && !ImGuiNET.ImGui.GetIO().KeyCtrl) || _top.ClickThrough;
+
+    // Minimal mode (ChatMinimalTop): no top unless Ctrl is held; the lines and the input line stay.
+    private readonly ChatMinimalTop _top = new(Title);
+    public bool HideTop() => _top.Evaluate();
+    public bool TopFollowsCtrl => ChatModel.IsMinimal(Title);
 
     /// <summary>New lines arrive a few times a second at most; popped out and idle, 5 Hz is plenty.</summary>
     public int PopOutIdleHz => 5;
@@ -108,7 +122,11 @@ internal sealed class ChatFace : IImGuiPanel
         Vector2 size = ImGuiNET.ImGui.GetContentRegionAvail();
         var dl = ImGuiNET.ImGui.GetWindowDrawList();
         uint bg = RynthTheme.Argb(((uint)Math.Clamp(ChatModel.BackgroundAlpha, 0, 255) << 24) | 0x0A121A);
-        dl.AddRectFilled(origin, origin + size, bg, 4);
+        // The top: the tabs (or the channel button), search and the buttons. In Minimal mode without
+        // Ctrl (ChatMinimalTop) it is laid out but not drawn, so the lines start where they always do,
+        // and the background starts at the lines (drawn below, once the top's height is known).
+        bool draw = !_top.Hidden;
+        if (draw) dl.AddRectFilled(origin, origin + size, bg, 4);
         ImGuiNET.ImGui.PushFont(ImGuiFonts.Get(UiFont.Ui10));
         ImGuiNET.ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(4, 4));
         float x0 = origin.X + 4, w = size.X - 8;
@@ -121,11 +139,13 @@ internal sealed class ChatFace : IImGuiPanel
         float y;
         if (across)
         {
-            y = DrawTabStrip(new Vector2(x0, origin.Y + 4), w);
-            _view.DrawSearch(new Vector2(x0, y), w);
+            y = DrawTabStrip(new Vector2(x0, origin.Y + 4), w, draw);
+            if (draw) _view.DrawSearch(new Vector2(x0, y), w);
             y += 26;
         }
-        else y = DrawHeader(new Vector2(x0, origin.Y + 4), w);
+        else y = DrawHeader(new Vector2(x0, origin.Y + 4), w, draw);
+        _top.NoteLines(origin.X, origin.X + size.X, y - 4);   // where a hidden top ends
+        if (!draw) dl.AddRectFilled(new Vector2(origin.X, y - 4), origin + size, bg, 4);
 
         _view.SyncLines(snap, lines, tab);
 
@@ -143,25 +163,34 @@ internal sealed class ChatFace : IImGuiPanel
         ImGuiNET.ImGui.PopStyleVar();
         DrawPopups();
         ImGuiNET.ImGui.PopFont();
-        if (!across) _drawers.Draw();   // last: its own window, placed against this one
+        // Last: its own window, placed against this one. Its tab on the edge is part of the top's
+        // chrome: with the top hidden (Minimal mode, no Ctrl) it isn't drawn, open or not.
+        if (!across && draw) _drawers.Draw();
     }
 
     // ── Tabs ─────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The buttons at the right of the top row: the gear, Filters and New chat window, right to
-    /// left. Returns the x left of them.
+    /// The buttons at the right of the top row: the gear, Filters, Line colours and New chat
+    /// window, right to left. Returns the x left of them.
     /// </summary>
-    private float DrawRightButtons(Vector2 start, float w, float h)
+    private float DrawRightButtons(Vector2 start, float w, float h, bool draw = true)
     {
-        float gearW = 22, filtW = 22, winW = 22, right = start.X + w;
+        const float gearW = 22, filtW = 22, colW = 22, winW = 22, gap = 3;
+        float right = start.X + w;
+        float filtX = right - gearW - gap - filtW, colX = filtX - gap - colW, winX = colX - gap - winW;
+        if (!draw) return winX;   // laid out only (a hidden top)
         if (IconButton("##chat_gear", PhosphorIcons.Gear, new Vector2(right - gearW, start.Y), new Vector2(gearW, h), Text, BtnFill))
             _openSettings = true;
         ImGuiNET.ImGui.SetItemTooltip("Chat settings");
-        if (IconButton("##chat_filters", PhosphorIcons.Funnel, new Vector2(right - gearW - 3 - filtW, start.Y), new Vector2(filtW, h), Text, BtnFill))
+        if (IconButton("##chat_filters", PhosphorIcons.Funnel, new Vector2(filtX, start.Y), new Vector2(filtW, h), Text, BtnFill))
             PanelRouter.Toggle("ChatFilters");
         ImGuiNET.ImGui.SetItemTooltip("Filters: move, copy or hide lines by regex, and colour them");
-        float winX = right - gearW - filtW - 6 - winW;
+        // Line colours (2026-12-02): its own button and popup. Inside the gear menu it opened at the
+        // bottom of a long menu and ran off the screen.
+        if (IconButton("##chat_colours", PhosphorIcons.Drop, new Vector2(colX, start.Y), new Vector2(colW, h), Text, BtnFill))
+            _openColours = true;
+        ImGuiNET.ImGui.SetItemTooltip("Line colours: a colour for each kind of line (say, tells, NPC tells, channels...)");
         _view.DrawNewWindowButton("##chat_newwin_btn", new Vector2(winX, start.Y), new Vector2(winW, h));
         return winX;
     }
@@ -169,11 +198,12 @@ internal sealed class ChatFace : IImGuiPanel
     /// <summary>
     /// One row: the channel button (current tab, unread elsewhere; it opens the channels
     /// drawer, or a list when popped out), search, New chat window, Filters and the gear.
-    /// Returns the y below it.
+    /// Returns the y below it. <paramref name="draw"/> false: only the y (a hidden top).
     /// </summary>
-    private float DrawHeader(Vector2 start, float w)
+    private float DrawHeader(Vector2 start, float w, bool draw)
     {
         const float h = 22;
+        if (!draw) return start.Y + h + 4;
         float buttonsX = DrawRightButtons(start, w, h);
 
         bool drawerOpen = _drawers.IsOpen(_channels);
@@ -193,13 +223,14 @@ internal sealed class ChatFace : IImGuiPanel
     /// <summary>
     /// "Tabs across the top" (ChatModel.TabsAcross): every tab in a row that wraps left of
     /// the buttons, as before the drawer; right-click a tab to rename, delete or open it in a
-    /// new window, + adds one. Returns the y below the strip.
+    /// new window, + adds one. Returns the y below the strip. <paramref name="draw"/> false: the
+    /// same layout (the same wrapping), nothing drawn, so a hidden top keeps the lines where they are.
     /// </summary>
-    private float DrawTabStrip(Vector2 start, float w)
+    private float DrawTabStrip(Vector2 start, float w, bool draw)
     {
         const float h = 20;
         var dl = ImGuiNET.ImGui.GetWindowDrawList();
-        float stripRight = DrawRightButtons(start, w, h) - 5;
+        float stripRight = DrawRightButtons(start, w, h, draw) - 5;
         float x = start.X, y = start.Y;
         string current = ChatModel.CurrentTab();
         var unreadAll = _view.Unread;
@@ -212,6 +243,7 @@ internal sealed class ChatFace : IImGuiPanel
             float textW = ImGuiNET.ImGui.CalcTextSize(tab).X;
             float bw = textW + 12 + (badge != null ? badgeW + 3 : 0);
             if (x > start.X && x + bw > stripRight) { x = start.X; y += h + 2; }
+            if (!draw) { x += bw + 2; continue; }
             ImGuiNET.ImGui.PushID(tab);
             var p = new Vector2(x, y);
             if (Button("##tab", "", p, new Vector2(bw, h), Text, active ? TabActive : BtnFill))
@@ -227,6 +259,7 @@ internal sealed class ChatFace : IImGuiPanel
             x += bw + 2;
         }
         if (x > start.X && x + 18 > stripRight) { x = start.X; y += h + 2; }
+        if (!draw) return y + h + 4;
         if (IconButton("##chat_addtab", PhosphorIcons.Plus, new Vector2(x, y), new Vector2(18, h), ChatView.TabAdd, BtnFill, font: UiFont.Ui11))
             _view.OpenNewTab();
         ImGuiNET.ImGui.SetItemTooltip("New tab (fill it with a rule: right-click a line, or Filters)");
@@ -313,11 +346,12 @@ internal sealed class ChatFace : IImGuiPanel
         ImGuiNET.ImGui.SetCursorScreenPos(p);
         if (ImGuiNET.ImGui.InvisibleButton("##chat_input", new Vector2(boxW, h)))
             ChatModel.BeginTyping();
-        if (!typing && ChatHooks.RynthChatOwnsChat) ImGuiNET.ImGui.SetItemTooltip("Click or press Enter to chat (Ctrl+V pastes; /r replies, /rt retells;\n/me, /e, *wave* and /wave emote, @ and / commands work as in the game's chat)");
+        if (!typing && ChatHooks.RynthChatOwnsChat) ImGuiNET.ImGui.SetItemTooltip("Click or press Enter to chat (Ctrl+V pastes, Ctrl+A selects all; /r replies, /rt retells;\n/me, /e, *wave* and /wave emote, @ and / commands work as in the game's chat)");
         dl.AddRectFilled(p, p + new Vector2(boxW, h), InputBg, 3);
         dl.AddRect(p, p + new Vector2(boxW, h), typing ? InputActive : InputBorder, 3);
 
-        string text = ChatModel.InputText;
+        ChatInputLine line = ChatModel.InputLine;
+        string text = line.Text;
         float fh = ImGuiNET.ImGui.GetFontSize();
         float ty = p.Y + (h - fh) * 0.5f;
         dl.PushClipRect(p + new Vector2(2, 1), p + new Vector2(boxW - 2, h - 1), true);
@@ -328,12 +362,22 @@ internal sealed class ChatFace : IImGuiPanel
         }
         else
         {
-            int cursor = Math.Clamp(ChatModel.InputCursor, 0, text.Length);
+            int cursor = Math.Clamp(line.Cursor, 0, text.Length);
             float caretX = cursor == 0 ? 0 : ImGuiNET.ImGui.CalcTextSize(text[..cursor]).X;
             float room = boxW - 12;
             if (caretX - _inputScroll > room) _inputScroll = caretX - room;
             if (caretX < _inputScroll) _inputScroll = caretX;
             float tx = p.X + 5 - _inputScroll;
+            // The selected range (Ctrl+A, or Shift with a caret key: report R-20261208-173730-db55)
+            // shows behind its glyphs in the chat's selection colour; the next key typed replaces it.
+            if (typing && line.HasSelection)
+            {
+                int s0 = line.SelectionStart, s1 = line.SelectionEnd;
+                float x0 = s0 == 0 ? 0 : ImGuiNET.ImGui.CalcTextSize(text[..s0]).X;
+                float x1 = ImGuiNET.ImGui.CalcTextSize(text[..s1]).X;
+                dl.AddRectFilled(new Vector2(tx + x0 - (s0 == 0 ? 1 : 0), ty),
+                    new Vector2(tx + x1 + (s1 == text.Length ? 1 : 0), ty + fh), ChatView.SelBg);
+            }
             dl.AddText(new Vector2(tx, ty), Text, text);
             if (typing && ImGuiNET.ImGui.GetTime() % 1.0 < 0.6)
                 dl.AddLine(new Vector2(tx + caretX, ty), new Vector2(tx + caretX, ty + fh), Text);
@@ -361,20 +405,68 @@ internal sealed class ChatFace : IImGuiPanel
             WriteUtf8(_mentionWords, ChatModel.MentionWords);
             ImGuiNET.ImGui.OpenPopup("##chat_settings");
         }
+        if (_openColours)
+        {
+            _openColours = false;
+            ImGuiNET.ImGui.OpenPopup("##chat_colours");
+        }
 
         ChatView.PushPopupStyle();
         DrawSettingsPopup();
+        DrawColoursPopup();
         _view.DrawPopups();
         ChatView.PopPopupStyle();
     }
 
-    private void DrawSettingsPopup()
+    /// <summary>
+    /// The Line colours popup (2026-12-02): DrawLineColours, opened by its own button on the top row.
+    /// </summary>
+    private void DrawColoursPopup()
     {
-        if (!ImGuiNET.ImGui.BeginPopup("##chat_settings"))
+        LimitPopupHeight();
+        if (!ImGuiNET.ImGui.BeginPopup("##chat_colours"))
         {
             if (_coloursDirty) SaveColours();   // closed mid-drag
             return;
         }
+        Label("Line colours", Teal);
+        DrawLineColours();
+        // A colour drag changes it every frame: save once the picker lets go.
+        if (_coloursDirty && !ImGuiNET.ImGui.IsAnyItemActive()) SaveColours();
+        KeepPopupOnScreen();
+        ImGuiNET.ImGui.EndPopup();
+    }
+
+    /// <summary>
+    /// Before BeginPopup: no taller than the screen (or the popped-out window), so a long popup
+    /// scrolls instead of running off the bottom.
+    /// </summary>
+    private static void LimitPopupHeight()
+    {
+        Vector2 display = ImGuiNET.ImGui.GetIO().DisplaySize;
+        if (display.Y > 1)
+            ImGuiNET.ImGui.SetNextWindowSizeConstraints(Vector2.Zero, new Vector2(float.MaxValue, Math.Max(120, display.Y - 16)));
+    }
+
+    /// <summary>
+    /// Inside the popup: moves it back inside the screen when it would run past an edge. A popup
+    /// opens where the mouse is, and grows as sections open, so its bottom can pass the screen's.
+    /// </summary>
+    private static void KeepPopupOnScreen()
+    {
+        Vector2 display = ImGuiNET.ImGui.GetIO().DisplaySize;
+        if (display.X <= 1 || display.Y <= 1) return;
+        Vector2 pos = ImGuiNET.ImGui.GetWindowPos(), size = ImGuiNET.ImGui.GetWindowSize();
+        var fit = new Vector2(
+            Math.Clamp(pos.X, 0, Math.Max(0, display.X - size.X)),
+            Math.Clamp(pos.Y, 0, Math.Max(0, display.Y - size.Y)));
+        if (fit != pos) ImGuiNET.ImGui.SetWindowPos(fit);
+    }
+
+    private void DrawSettingsPopup()
+    {
+        LimitPopupHeight();
+        if (!ImGuiNET.ImGui.BeginPopup("##chat_settings")) return;
         ImGuiNET.ImGui.PushItemWidth(150);
         int font = (int)MathF.Round(ChatModel.FontSize);
         if (ImGuiNET.ImGui.SliderInt("Font size", ref font, 8, 18)) ChatModel.FontSize = font;
@@ -412,7 +504,7 @@ internal sealed class ChatFace : IImGuiPanel
         bool allChat = ChatModel.ChannelsAllPlayerChat;
         if (ImGuiNET.ImGui.Checkbox("Channels shows all player chat", ref allChat))
             ChatModel.SetChannelsAllPlayerChat(allChat);
-        ImGuiNET.ImGui.SetItemTooltip("On: the Channels tab has every line players type: tells (yours too), say,\n" +
+        ImGuiNET.ImGui.SetItemTooltip("On: the Channels tab has every line players type: tells (yours too; not NPCs'), say,\n" +
             "emotes, fellowship, allegiance and General / Trade / LFG and the other channels.\n" +
             "Off: only the channel lines; tells, say and the rest are under Chat.");
 
@@ -431,6 +523,23 @@ internal sealed class ChatFace : IImGuiPanel
             ChatModel.ShowTimestamps = ts;
             ChatModel.SaveSettings();
         }
+        bool fold = ChatModel.CollapseRepeats;
+        if (ImGuiNET.ImGui.Checkbox("Collapse repeated lines", ref fold))
+        {
+            ChatModel.CollapseRepeats = fold;
+            ChatModel.SaveSettings();
+        }
+        ImGuiNET.ImGui.SetItemTooltip("A line that comes again within 10 seconds (\"You're too busy!\", \"Your spell fizzled.\")\n" +
+            "replaces its earlier copy with a ×N count and a short flash, instead of piling up.\n" +
+            "Never player chat. The chat log and the Discord relay still get every line; so do plugins and metas.\n" +
+            "Applies to lines from now on.");
+        bool compact = ChatModel.CompactCombat;
+        if (ImGuiNET.ImGui.Checkbox("Compact combat lines", ref compact))
+            ChatModel.SetCompactCombat(compact);
+        ImGuiNET.ImGui.SetItemTooltip("Damage lines shortened, the number and element in the element's colour:\n" +
+            "\"You eradicate Drudge for 120 points with Incantation of Flame Bolt.\" shows as \"→ Drudge 120 (Flame Bolt)\",\n" +
+            "\"Drudge slashes your arm for 12 points of fire damage!\" as \"← Drudge 12 fire\".\n" +
+            "Only how this chat shows them: rules, the chat log, Copy line, plugins and metas keep the game's line.");
         bool auto = ChatModel.AutoScroll;
         if (ImGuiNET.ImGui.Checkbox("Auto-scroll", ref auto))
         {
@@ -458,6 +567,7 @@ internal sealed class ChatFace : IImGuiPanel
             ChatModel.SetCtrlGatedClickThrough(through);
         ImGuiNET.ImGui.SetItemTooltip("Docked chat only; popped out it's always interactive.\n" +
             "On: clicks pass through to the game; hold Ctrl to use the chat.");
+        DrawMinimalOptions(Title);
 
         ImGuiNET.ImGui.Separator();
         bool mention = ChatModel.MentionHighlight;
@@ -486,15 +596,34 @@ internal sealed class ChatFace : IImGuiPanel
                 ChatModel.SaveSettings();
             }
         }
-        // Discord above the colours: the colour grid opens downward, so it stays last.
         DrawDiscordSettings();
+        // Line colours moved to their own button on the top row (2026-12-02).
         ImGuiNET.ImGui.Separator();
-        if (ImGuiNET.ImGui.CollapsingHeader("Line colours")) DrawLineColours();
+        Label("Line colours: the drop button on the chat's top row.", Mute);
 
         if (!ChatModel.PluginBound) Label("Plugin not bound", Mute);
-        // A colour drag changes it every frame: save once the picker lets go.
-        if (_coloursDirty && !ImGuiNET.ImGui.IsAnyItemActive()) SaveColours();
+        KeepPopupOnScreen();
         ImGuiNET.ImGui.EndPopup();
+    }
+
+    /// <summary>
+    /// Minimal mode in a chat window's gear menu (this one's, or an extra window's,
+    /// ChatWindowFace): the window's own switch and a button that sets every chat window the same.
+    /// </summary>
+    internal static void DrawMinimalOptions(string key)
+    {
+        bool minimal = ChatModel.IsMinimal(key);
+        if (ImGuiNET.ImGui.Checkbox("Minimal mode (hold Ctrl for the top)##chat_minimal", ref minimal))
+            ChatModel.SetMinimal(key, minimal);
+        ImGuiNET.ImGui.SetItemTooltip("On: this window's top (tabs, search, buttons, title bar and frame) is hidden,\n" +
+            "so only the lines" + (key == Title ? " and the input line" : "") + " show. Hold Ctrl to bring the top back while it's held:\n" +
+            "switch tabs, move, resize, pop out or close the window. The lines don't move.\n" +
+            "Each chat window has its own switch. Also: /rc chat minimal on|off.");
+        ImGuiNET.ImGui.SameLine();
+        if (ImGuiNET.ImGui.SmallButton("Same for all##chat_minimal_all"))
+            ChatModel.SetMinimalAll(minimal);
+        ImGuiNET.ImGui.SetItemTooltip(minimal ? "Minimal mode on for every chat window (the main chat and Chat 2 to Chat 7)."
+            : "Minimal mode off for every chat window (the main chat and Chat 2 to Chat 7).");
     }
 
     private void SaveColours()
@@ -518,7 +647,8 @@ internal sealed class ChatFace : IImGuiPanel
             SaveColours();
         }
         SafeImGui.SetItemTooltip("Each kind of line in AC's own colour: magic and spells blue, combat red, tells yellow,\n" +
-            "system purple, allegiance orange. RynthCore's own lines (the Rynth and Items tabs) keep theirs.\n" +
+            "system purple, allegiance orange. A tell from an NPC is grey, like NPC speech, so it stands\n" +
+            "apart from players' tells. RynthCore's own lines (the Rynth and Items tabs) keep theirs.\n" +
             "Off: every line takes its tab's colour. A colour you set below still wins.");
         Label("A rule's colour wins over these.", Mute);
         ColourGroup("Chat", ChatLineColors.ChatKinds);

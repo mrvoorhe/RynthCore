@@ -412,6 +412,9 @@ internal static class EngineFrameController
             // ...and AC's 3D view viewport: at AC's UI pass (AcUiPassHook) the viewport is
             // full-screen, and the Nav3D markers draw in this one there.
             DX9Backend.CaptureSceneViewport(pDevice);
+            // ...and put that 3D view back to the full frame when the character's saved layout
+            // keeps it smaller (the 800x600 corner after another client went full screen).
+            D3D9.GameViewFit.Tick(pDevice);
 
             // Refresh the player-skill snapshot on AC's main thread (this
             // EndScene runs on it). The plugin tick is pumped off-thread and
@@ -953,10 +956,12 @@ internal static class EngineFrameController
                 RynthCore.Engine.UI.ServerMenus.Tick();
                 UiCost.Stop(UiCost.ServerMenus, cPart);
                 cPart = UiCost.Start();
+                PanelSnap.BeginFrame(_uiScale);   // windows snapped together (a drop links them)
                 if (ImGuiBar.Visible)
                     ImGuiBar.Draw(_uiScale);
                 UiCost.Stop(UiCost.Bar, cPart);
                 ImGuiPanelHost.DrawAll(_uiScale);   // times each panel by title, and its own upkeep (UiCost)
+                PanelSnap.DrawGuides();
                 // Settings drawer bodies RynthAi's window didn't draw this frame let their sources go.
                 cPart = UiCost.Start();
                 Panels.SettingsDrawerBodies.EndFrame();

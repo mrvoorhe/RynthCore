@@ -15,6 +15,7 @@ internal static unsafe class Program
     private static int Main()
     {
         Allowlist_ExactAndWildcard();
+        Allowlist_HttpsUpgrade();
         Allowlist_LookalikesRejected();
         Allowlist_CaseIdnTrailingDot();
         Allowlist_BadEntries();
@@ -23,6 +24,7 @@ internal static unsafe class Program
         BrowserGate();
         Redact();
         Visibility();
+        FullScreen();
         Layout();
         Profile();
         ApiRules();
@@ -78,6 +80,22 @@ internal static unsafe class Program
         Check(!WebPanelUrlPolicy.IsAllowed(null, Dw), "null rejected");
         Check(!WebPanelUrlPolicy.IsAllowed("", Dw), "empty rejected");
         Check(!WebPanelUrlPolicy.IsAllowed("https://www.acdreamweave.com/", Array.Empty<string>()), "empty allowlist rejects all");
+    }
+
+    private static void Allowlist_HttpsUpgrade()
+    {
+        Case("Allowlist_HttpsUpgrade");
+        string[] list = { "example.org", "*.example.net" };
+        Check(WebPanelUrlPolicy.TryHttpsUpgrade("http://example.org/Some_Page_(Low)?a=1", list, out string https)
+              && https == "https://example.org/Some_Page_(Low)?a=1", "http on an allowlisted host becomes https, path and query kept");
+        Check(WebPanelUrlPolicy.IsAllowed(https, list), "the upgraded address passes the allowlist");
+        Check(WebPanelUrlPolicy.TryHttpsUpgrade("http://www.example.net/", list, out _), "wildcard entry upgrades too");
+        Check(WebPanelUrlPolicy.TryHttpsUpgrade("http://example.org:8080/", list, out string port) && port == "https://example.org/", "an http port is dropped, not carried to https");
+        Check(!WebPanelUrlPolicy.TryHttpsUpgrade("http://evil.example/", list, out _), "off-list http does not upgrade");
+        Check(!WebPanelUrlPolicy.TryHttpsUpgrade("http://user:pw@example.org/", list, out _), "a link carrying a login never upgrades");
+        Check(!WebPanelUrlPolicy.TryHttpsUpgrade("https://example.org/", list, out _), "already https: nothing to upgrade");
+        Check(!WebPanelUrlPolicy.TryHttpsUpgrade("ftp://example.org/", list, out _), "other schemes: no upgrade");
+        Check(!WebPanelUrlPolicy.TryHttpsUpgrade("http://example.org/", System.Array.Empty<string>(), out _), "empty allowlist: no upgrade");
     }
 
     private static void Allowlist_LookalikesRejected()
@@ -170,6 +188,26 @@ internal static unsafe class Program
         Eq(WebPanelWindowPolicy.Visible(true, false, false, true), false, "dead game hides");
         Eq(WebPanelWindowPolicy.Visible(true, true, false, false), false, "invisible game hides");
         Eq(WebPanelWindowPolicy.Visible(false, false, true, false), false, "closed beats everything");
+    }
+
+    private static void FullScreen()
+    {
+        Case("FullScreen (R-20261205-041513-c60e)");
+        Eq(WebPanelWindowPolicy.CanShowOverGame(false), true, "windowed or borderless: the panel shows over the game");
+        Eq(WebPanelWindowPolicy.CanShowOverGame(true), false, "exclusive full screen: never over the game (it would minimise it)");
+        Eq(WebPanelWindowPolicy.BrowserFallbackFor(WebPanelCode.FullScreen), true, "full screen may fall back to the browser");
+        Eq(WebPanelWindowPolicy.BrowserFallbackFor(WebPanelCode.RuntimeMissing), true, "runtime missing still falls back");
+        Eq(WebPanelWindowPolicy.BrowserFallbackFor(WebPanelCode.CreateFailed), true, "create failed still falls back");
+        Eq(WebPanelWindowPolicy.BrowserFallbackFor(WebPanelCode.ProcessFailed), false, "a crash after loading never re-opens a spent link");
+        Eq(WebPanelWindowPolicy.BrowserFallbackFor(WebPanelCode.UrlNotAllowed), false, "a refused URL never goes to the browser");
+        Eq((int)WebPanelCode.FullScreen, -10, "append only: FullScreen is -10");
+        string opened = WebPanelWindowPolicy.FallbackChat(WebPanelCode.FullScreen, true);
+        Check(opened.Contains("full screen") && opened.Contains("web browser") && opened.Contains("Borderless Windowed"), "the full screen line says why and what to do: " + opened);
+        Check(!WebPanelWindowPolicy.FallbackChat(WebPanelCode.FullScreen, false).Contains("opened in your web browser"), "no browser: never claims it opened");
+        Eq(WebPanelWindowPolicy.FallbackChat(WebPanelCode.RuntimeMissing, true),
+            "[RynthCore] The in-game browser could not start (WebView2 runtime not installed); opened the page in your web browser.", "the old lines are unchanged");
+        Eq(WebPanelWindowPolicy.FallbackChat(WebPanelCode.CreateFailed, false),
+            "[RynthCore] The in-game browser could not start (it failed to start), and your web browser did not open.", "the old lines are unchanged (2)");
     }
 
     private static void Layout()

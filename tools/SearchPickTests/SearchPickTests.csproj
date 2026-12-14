@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Offline checks for keyboard picking in a dropdown with a search box (2026-12-11, a 2026-12 Discord
+    request): src\RynthCore.Engine\UI\Data\SearchPick.cs, compiled in. Up / Down move the highlight
+    through the matches, Enter picks it (the first match when nothing is lit), Escape closes; a new
+    search keeps the highlight while it still matches. Used by the Nav panel's "Find a nav" list,
+    FaceKit.Picker's long lists and the Settings dropdowns. Reads also those three faces as text, to
+    check each one reads the keys. Writes nothing.
+    Run: dotnet run -c Release   (exit 0 = pass, 1 = fail)
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>SearchPickTests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\RynthCore.Engine\UI\Data\SearchPick.cs" Link="Engine\SearchPick.cs" />
+  </ItemGroup>
+
+</Project>

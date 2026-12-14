@@ -54,6 +54,7 @@ internal static partial class Program
             await Run(nameof(MeterThrottlesAndFinishes), MeterThrottlesAndFinishes);
             await Run(nameof(ProgressTextFormats), ProgressTextFormats);
             await Run(nameof(UpdateCardStates), UpdateCardStates);
+            await Run(nameof(MapUpdatesOnItsOwnSetting), MapUpdatesOnItsOwnSetting);
             await Run(nameof(UpdateCardDownloading), UpdateCardDownloading);
             await Run(nameof(UpdateCardWhatsNew), UpdateCardWhatsNew);
             await Run(nameof(TooNewPluginIsNotInstalled), TooNewPluginIsNotInstalled);
@@ -82,6 +83,28 @@ internal static partial class Program
     }
 
     private static Task Run(string name, Action test) => Run(name, () => { test(); return Task.CompletedTask; });
+
+    // "Update RynthNav map automatically": the map updates by itself with plugin updates turned
+    // off, never takes plugin updates with it, and a rollback's hold or a cancelled map download
+    // still stop it. Plugin updates keep following their own setting.
+    private static void MapUpdatesOnItsOwnSetting()
+    {
+        static AutoUpdatePolicy.Plan D(bool autoPlugins, bool autoMap, bool held = false, bool plugins = true, bool map = true, bool cancelled = false) =>
+            AutoUpdatePolicy.Decide(autoPlugins, autoMap, held, plugins, map, cancelled);
+
+        var mapOnly = D(autoPlugins: false, autoMap: true);
+        Check(mapOnly.NavData && !mapOnly.Plugins && mapOnly.Any, "plugins off, map on: the map alone");
+        var both = D(autoPlugins: true, autoMap: true);
+        Check(both.NavData && both.Plugins, "both on: both");
+        var pluginsOnly = D(autoPlugins: true, autoMap: false);
+        Check(pluginsOnly.Plugins && !pluginsOnly.NavData, "map off: plugins only");
+        Check(!D(autoPlugins: false, autoMap: false).Any, "both off: nothing by itself");
+        Check(!D(autoPlugins: true, autoMap: true, held: true).Any, "a rollback's hold stops both");
+        Check(!D(autoPlugins: false, autoMap: true, cancelled: true).Any, "a map download cancelled this session isn't started again");
+        Check(!D(autoPlugins: false, autoMap: true, map: false).Any, "no map update pending: nothing");
+        var noPlugins = D(autoPlugins: true, autoMap: true, plugins: false);
+        Check(!noPlugins.Plugins && noPlugins.NavData, "no plugin update pending: the map alone");
+    }
 
     // ── Fixtures ─────────────────────────────────────────────────────────────
 

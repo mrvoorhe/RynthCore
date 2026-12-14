@@ -42,6 +42,7 @@ internal static class Program
             Run("OneTouchHeal", OneTouchHeal);
             Run("DefaultKeys", DefaultKeys);
             Run("IltPanelsOnlyOnIlt", IltPanelsOnlyOnIlt);
+            Run("AppraiseAction", AppraiseAction);
         }
         finally
         {
@@ -228,6 +229,14 @@ internal static class Program
         Check(HotkeyRules.Check(ok with { AcTextFocus = true }, ctrlW) == HotkeyGate.AcTyping, "AC chat typing: Ctrl combos are held (copy, paste)");
         Check(HotkeyRules.Check(ok with { AcTextFocus = true }, altNum) == HotkeyGate.AcTyping, "AC chat typing: Alt combos are held");
         Check(HotkeyRules.Check(ok with { AcTextFocus = true, RynthTextFocus = true }, w) == HotkeyGate.RynthTyping, "ours first");
+        // R-20261127-193652-be0c: macro Start/Stop on Pause was held back every time AC's chat had the keys.
+        var pause = new KeyCombo(0x13, HotkeyMods.None);
+        var scroll = new KeyCombo(0x91, HotkeyMods.None);
+        Check(HotkeyRules.Check(ok with { AcTextFocus = true }, pause) == HotkeyGate.Fire, "AC chat typing: Pause still fires (it types nothing)");
+        Check(HotkeyRules.Check(ok with { AcTextFocus = true }, scroll) == HotkeyGate.Fire, "AC chat typing: Scroll Lock still fires");
+        Check(HotkeyRules.Check(ok with { RynthTextFocus = true }, pause) == HotkeyGate.Fire, "RynthCore text box: Pause still fires");
+        Check(HotkeyRules.Check(ok with { AcTextFocus = null }, pause) == HotkeyGate.Fire, "AC focus unknown: Pause fires");
+        Check(HotkeyRules.Check(ok with { AcTextFocus = true }, new KeyCombo(0x2D, HotkeyMods.None)) == HotkeyGate.AcTyping, "AC chat typing: Insert is still held");
 
         var unknown = ok with { AcTextFocus = null };
         Check(HotkeyRules.Check(unknown, w) == HotkeyGate.AcUnknownTextKey, "AC focus unknown: a letter could be typing");
@@ -379,6 +388,22 @@ internal static class Program
         Check(HotkeyActions.Describe(new HotkeyBinding(new KeyCombo(VK_F1, 0), "gone")).Contains("Unknown"), "describe unknown");
     }
 
+    private static void AppraiseAction()
+    {
+        HotkeyAction? a = HotkeyActions.Find(HotkeyActions.AppraiseId);
+        Check(a != null && a.Group.Length == 0 && a.Panel == null && a.Chat == null && !a.HasParam,
+            "a RynthCore built-in, run by the engine (a player pick), not a chat command");
+        Check(HotkeyActions.Resolve("appraise") == a, "typed by id");
+        Check(HotkeyActions.Resolve("Appraise the selected / hovered object") == a, "typed by name");
+        Check(a != null && HotkeyActions.Describe(new HotkeyBinding(new KeyCombo(VK_F5, 0), a.Id)) == a.Name, "described by name");
+        HotkeyCommand add = HotkeyCommandParser.Parse("add Shift+F5 appraise");
+        Check(add.Verb == HotkeyVerb.Add && add.Action == HotkeyActions.AppraiseId, "/rc hotkey add Shift+F5 appraise");
+        Check(HotkeyActions.AppraiseTarget(0x80001234, 0x80005678) == 0x80001234, "the object under the mouse first");
+        Check(HotkeyActions.AppraiseTarget(0, 0x80005678) == 0x80005678, "else the selection");
+        Check(HotkeyActions.AppraiseTarget(0, 0) == 0, "nothing: nothing");
+        Check(!HotkeyDefaults.All.Any(d => d.Action == HotkeyActions.AppraiseId), "not bound by default");
+    }
+
     private static void CommandParsing()
     {
         Check(HotkeyCommandParser.Parse("").Verb == HotkeyVerb.Help, "empty -> help");
@@ -420,8 +445,7 @@ internal static class Program
         // name -> the /ra command it runs (null: the same code as a RynthCore built-in).
         var expected = new (string Name, string? Chat)[]
         {
-            ("Meta: set state...", "/ra setmetastate {0}"), ("Start/Stop", null), ("Target lock", "/ra targetlock"),
-            ("Navigation", null), ("Looting", null), ("Combat", null), ("Buffing", null), ("Force buff", null),
+            ("Meta: set state...", "/ra setmetastate {0}"), ("Target lock", "/ra targetlock"),
             ("Cancel force buff", null), ("MeleeLow", "/ra meleelow"), ("MeleeMid", "/ra meleemid"), ("MeleeHigh", "/ra meleehigh"),
             ("NavAddPt", "/ra navaddpt"), ("TestItem", "/ra testitem"), ("PropertyDump", "/ra propertydump"),
             ("Recharge", "/ra recharge"), ("NavPrio", "/ra navprio"), ("LootPrio", "/ra lootprio"),
@@ -446,8 +470,20 @@ internal static class Program
         Check(HotkeyActions.Resolve("vt:targetlock")?.Name == "Target lock", "vt: id");
         Check(HotkeyActions.Resolve("targetlock")?.Id == "vt:targetlock", "id without vt:");
         Check(HotkeyActions.Resolve("Target lock")?.Id == "vt:targetlock", "VTank name");
-        Check(HotkeyActions.Resolve("startstop")?.Id == "vt:startstop", "startstop");
-        Check(HotkeyActions.Resolve("Start/Stop")?.Id == "vt:startstop", "Start/Stop");
+        // VTank's names for the built-ins (folded 2026-12-04): the built-in itself.
+        Check(HotkeyActions.Resolve("startstop")?.Id == "macro", "startstop -> macro");
+        Check(HotkeyActions.Resolve("Start/Stop")?.Id == "macro", "Start/Stop -> macro");
+        Check(HotkeyActions.Resolve("Force buff")?.Id == "forcerebuff", "Force buff -> forcerebuff");
+        Check(HotkeyActions.Resolve("vt:startstop")?.Id == "macro", "vt:startstop typed -> macro");
+        Check(HotkeyActions.Resolve("navigation")?.Id == "navigation", "'navigation' is the RynthCore toggle");
+        Check(HotkeyActions.Resolve("monsters")?.Id == "panel:Damage", "monsters -> the Damage panel");
+        Check(HotkeyActions.Find("panel:Monsters")?.Id == "panel:Damage", "a saved panel:Monsters -> the Damage panel");
+        Check(HotkeyActions.Find("panel:Damage")?.Name == "Open/close Monsters", "the Damage panel's action says Monsters");
+        // Saved bindings with the old ids still run their action.
+        foreach (var (old, now) in new[] { ("vt:startstop", "macro"), ("vt:navigation", "navigation"), ("vt:looting", "looting"),
+                     ("vt:combat", "combat"), ("vt:buffing", "buffing"), ("vt:forcebuff", "forcerebuff") })
+            Check(HotkeyActions.Find(old)?.Id == now, $"saved {old} -> {now}");
+        Check(HotkeyActions.BuiltIns.Count(a => a.Name.Contains("Start/Stop") || a.Name == "Force buff") == 0, "no VTank duplicates listed");
         Check(HotkeyActions.Resolve("LootThisCont")?.Id == "vt:lootthiscont", "LootThisCont");
         Check(HotkeyActions.Resolve("navlootprio")?.Id == "vt:navlootprio", "navlootprio");
         Check(HotkeyActions.Resolve("meleemid")?.Id == "vt:meleemid", "meleemid");
@@ -457,7 +493,8 @@ internal static class Program
 
         // Describe and the chat command each runs.
         var f5 = new KeyCombo(VK_F5, 0);
-        Check(HotkeyActions.Describe(new HotkeyBinding(f5, "vt:recharge")) == "Recharge (VTank-style)", "describe VTank action");
+        Check(HotkeyActions.Describe(new HotkeyBinding(f5, "vt:recharge")) == "Recharge (More bot actions)", "describe VTank action");
+        Check(HotkeyActions.Describe(new HotkeyBinding(f5, "vt:startstop")) == "Start/stop the macro", "describe a folded action");
         Check(HotkeyActions.Describe(new HotkeyBinding(f5, "macro")) == "Start/stop the macro", "RynthCore built-ins unchanged");
         HotkeyAction tl = HotkeyActions.Find("vt:targetlock")!;
         Check(HotkeyActions.ChatFor(tl, new HotkeyBinding(f5, tl.Id)) == "/ra targetlock", "Target lock -> /ra targetlock");

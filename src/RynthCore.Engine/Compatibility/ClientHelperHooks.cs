@@ -242,6 +242,7 @@ internal static class ClientHelperHooks
     /// keep the game action (header + tool + count + ids, 420 bytes) inside one network fragment.</summary>
     public const int MaxSalvageDirectItems = 100;
     private static int _currentGroundContainerId;
+    private static int _groundGoneLogged;
 
     // ── Pattern-resolved binding (1a hardening, 2026-06-05) ─────────────
     // The *Va consts above are FALLBACKs; these signatures (verified unique + landing exactly
@@ -414,6 +415,8 @@ internal static class ClientHelperHooks
         if (_setSelectedObject == null)
             return false;
 
+        // A plugin's (or the engine's) select, not the player's: PlayerPicks leaves it out.
+        PlayerPicks.BeginApiSelect();
         try
         {
             _setSelectedObject(objectId, 1);
@@ -423,6 +426,7 @@ internal static class ClientHelperHooks
         {
             return false;
         }
+        finally { PlayerPicks.EndApiSelect(); }
     }
 
     /// <summary>
@@ -447,11 +451,17 @@ internal static class ClientHelperHooks
             return false;
         if (!ClientObjectHooks.TryGetWeenieObjectPtr(objectId, out _))
             return false;   // despawned / died / left range since the click
+        // The player's own click on a radar dot or nameplate (PlayerPicks, API v100).
         if (GetSelectedItemId() == objectId)
+        {
+            PlayerPicks.Record(objectId, PlayerPicks.Kind.Selected, "overlay click");
             return true;    // already the selection: nothing to redo
+        }
 
         AcActionTrace.Record("OverlaySelect", objectId);
-        return SetSelectedObjectId(objectId);
+        bool selected = SetSelectedObjectId(objectId);
+        if (selected) PlayerPicks.Record(objectId, PlayerPicks.Kind.Selected, "overlay click");
+        return selected;
     }
 
     public static uint GetSelectedItemId()
@@ -1089,6 +1099,21 @@ internal static class ClientHelperHooks
         int current = Volatile.Read(ref _currentGroundContainerId);
         if (unchecked((uint)current) == objectId)
             Interlocked.Exchange(ref _currentGroundContainerId, 0);
+    }
+
+    /// <summary>
+    /// The client let go of <paramref name="objectId"/> (it decayed, the server deleted it, or it
+    /// left the client's view). If it was the open ground container, nothing is open any more:
+    /// AC sends no StopViewing for a corpse that goes away, so its id stayed "open" for hours and
+    /// RynthAi kept taking it up again (report R-20261204-051349-d8d0).
+    /// </summary>
+    public static void NotifyObjectGone(uint objectId)
+    {
+        if (objectId == 0) return;
+        int id = unchecked((int)objectId);
+        if (Interlocked.CompareExchange(ref _currentGroundContainerId, 0, id) == id
+            && Interlocked.Increment(ref _groundGoneLogged) <= 5)
+            RynthLog.Compat($"Compat: the open container 0x{objectId:X8} left the client; nothing is open now.");
     }
 
     private static bool IsValidObjectId(uint objectId)

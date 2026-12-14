@@ -872,6 +872,13 @@ public static class EntryPoint
                 }
                 RunInitStep(name, action);
             }
+            // The device Reset hook goes in as soon as AC's device exists (login screens), so its
+            // full screen fallback is there for the world-entry Reset (2026-12-04, DeviceResetHook).
+            Step("device Reset hook (full screen fallback)", () =>
+            {
+                if (Plugins.EngineSettings.EnableD3D9Hook)
+                    D3D9.DeviceResetHook.StartEarlyWatch();
+            });
             Step("RynthAi action hooks", ClientActionHooks.Initialize);
             Step("client helper hooks", () => ClientHelperHooks.Probe());
             Step("login lifecycle hooks", LoginLifecycleHooks.Initialize);
@@ -900,6 +907,8 @@ public static class EntryPoint
             Step("account hooks", AccountHooks.Initialize);
             Step("client combat hooks", () => ClientCombatHooks.Probe());
             Step("selected-target hooks", SelectedTargetHooks.Initialize);
+            // A middle-click on the 3D view: the object under the cursor, for plugins (API v100 GetPlayerPick).
+            Step("smartbox mouse hooks", SmartBoxMouseHooks.Initialize);
             // Which item AC is dragging (AC keeps the old selection during a drag).
             Step("drag-start hook", DragDropHooks.Initialize);
             Step("smartbox hooks", SmartBoxHooks.Initialize);
@@ -941,6 +950,9 @@ public static class EntryPoint
             Step("vector-update hooks", VectorUpdateServerDispatchHooks.Initialize);
             Step("update-object-inventory hooks", UpdateObjectInventoryHooks.Initialize);
             Step("view-object-contents hooks", ViewObjectContentsHooks.Initialize);
+            // Loot put straight into a side pack leaves the open corpse's contents list, or the client
+            // deletes it 25 s after the corpse closes (2026-12-01).
+            Step("ground contents release", GroundContentsRelease.Initialize);
             // RenderUI::RenderObjects: the world overlays (nameplates, Nav3D markers) draw at
             // the start of AC's 2D UI pass, after all 3D incl. foliage (2026-10-04).
             Step("UI-pass overlay hook", AcUiPassHook.Initialize);

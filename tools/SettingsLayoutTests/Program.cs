@@ -52,9 +52,100 @@ namespace SettingsLayoutTests
             OldTabNames();
             Moves();
             HuntAndDirtyFighting();
+            ChatMessageRows();
             LootProfileRow();
             NavmeshViewRows();
+            ComboSearch();
+            Search();
             return Finish();
+        }
+
+        // ── The Settings window's search box (UI/Data/SettingsSearch.cs, 2026-12-05) ────────────────────
+        private static void Search()
+        {
+            Type? search = _engine.GetType("RynthCore.Engine.UI.Data.SettingsSearch");
+            Check(search != null, "SettingsSearch exists");
+            if (search == null) return;
+            object tabsArray = _schema.GetField("Tabs", All)!.GetValue(null)!;
+            List<string> Words(string text) => (List<string>)search.GetMethod("Words", All)!.Invoke(null, new object?[] { text })!;
+            IList Find(string text) => (IList)search.GetMethod("Find", All)!.Invoke(null, new object?[] { text, tabsArray })!;
+            List<int> MatchingTabs(string text) => (List<int>)search.GetMethod("MatchingTabs", All)!.Invoke(null, new object?[] { text, tabsArray })!;
+            bool Searchable(object row) => (bool)search.GetMethod("Searchable", All)!.Invoke(null, new[] { row })!;
+            object Prop(object o, string name) => o.GetType().GetProperty(name)!.GetValue(o)!;
+            int TabOf(object g) => (int)Prop(g, "Tab");
+            bool HelpOnly(object g) => (bool)Prop(g, "HelpOnly");
+            IList Hits(object g) => (IList)Prop(g, "Hits");
+            object RowOfHit(object h) => Prop(h, "Row");
+            int IndexOf(object h) => (int)Prop(h, "Index");
+            IEnumerable<(object Group, object Row)> All_(IList groups)
+            {
+                foreach (object g in groups)
+                    foreach (object h in Hits(g)) yield return (g, RowOfHit(h));
+            }
+            string TabName(int t) => Name(Tabs[t]!);
+
+            Check(string.Join(",", Words("Nav point (yd)")) == "nav,point,yd", "words: letters and digits, lower case");
+            Check(Find("").Count == 0 && Find("  ").Count == 0 && Find("()").Count == 0, "nothing typed: nothing listed");
+            Check(Find("zzqxv").Count == 0, "a word nothing has finds nothing");
+
+            // Every hit is a real row of its tab at its index, a kind that holds a value, never a heading.
+            int bad = 0;
+            foreach (string q in new[] { "loot", "vend", "buff", "range", "combat", "hotkeys", "show", "a" })
+                foreach (object g in Find(q))
+                    foreach (object h in Hits(g))
+                    {
+                        IList rows = Rows(Tabs[TabOf(g)]!);
+                        object row = RowOfHit(h);
+                        int i = IndexOf(h);
+                        if (i < 0 || i >= rows.Count || !ReferenceEquals(rows[i], row) || !Searchable(row) || Kind(row) == "Section") bad++;
+                    }
+            Check(bad == 0, $"every hit is its tab's row at its index and a searchable kind ({bad} bad)");
+
+            // Word starts and endings.
+            var vend = Find("vend");
+            Check(All_(vend).Any(x => TabName(TabOf(x.Group)) == "Vendoring"), "'vend' finds Vendoring settings");
+            var corpses = Find("corpses");
+            Check(All_(corpses).Any(x => Label(x.Row).Contains("Corpse", StringComparison.OrdinalIgnoreCase)),
+                "'corpses' finds a Corpse setting by name (the plural s is dropped)");
+            var looting = Find("looting");
+            Check(All_(looting).Any(x => Label(x.Row).Contains("Loot", StringComparison.OrdinalIgnoreCase)), "'looting' finds Loot settings");
+            Check(Find("CORPSE").Count == Find("corpse").Count, "case doesn't matter");
+
+            // Two words must both match; more words never find more.
+            Check(Find("corpse acquisition").Count > 0, "'corpse acquisition' finds Corpse Acquisition (Yards)");
+            Check(All_(Find("loot zzqxv")).Count() == 0, "every word must match");
+            Check(All_(Find("loot range")).Count() <= All_(Find("loot")).Count(), "a second word narrows");
+
+            // Own-text matches come first, then the help-text ones.
+            foreach (string q in new[] { "loot", "buff", "corpse", "range" })
+            {
+                IList groups = Find(q);
+                bool seenHelp = false, order = true;
+                foreach (object g in groups)
+                {
+                    if (HelpOnly(g)) seenHelp = true;
+                    else if (seenHelp) order = false;
+                }
+                Check(order, $"'{q}': settings named for it come before the ones only their help mentions");
+            }
+            Check(Find("corpse").Cast<object>().Any(HelpOnly), "'corpse' also lists settings whose help text mentions corpses");
+
+            // A tab's name is offered as a link, not as every row of the tab.
+            List<int> combatTabs = MatchingTabs("combat");
+            Check(combatTabs.Select(TabName).Contains("Combat") && combatTabs.Select(TabName).Contains("Spell Combat"),
+                "'combat' offers the Combat and Spell Combat tabs");
+            Check(MatchingTabs("spell").Select(TabName).SequenceEqual(new[] { "Spell Combat" }), "'spell' offers Spell Combat only");
+            Check(MatchingTabs("hotkey").Select(TabName).Contains("Hotkeys"), "'hotkey' offers the Hotkeys tab");
+            int combatRows = 0;
+            foreach (int t in combatTabs)
+                foreach (object row in Rows(Tabs[t]!))
+                    if (Searchable(row)) combatRows++;
+            Check(All_(Find("combat")).Count() < combatRows, $"'combat' doesn't list every row of its tabs ({All_(Find("combat")).Count()} of {combatRows})");
+            Check(All_(Find("hotkeys")).Any(x => Kind(x.Row) == "Hotkeys"), "'hotkeys' lists the hotkeys editor (the window points to its tab)");
+
+            // Groups: one per tab and section run, in the tabs' order within each part.
+            int count = (int)search.GetMethod("Count", All)!.Invoke(null, new object[] { Find("loot") })!;
+            Check(count == All_(Find("loot")).Count() && count > 0, "Count adds up the groups");
         }
 
         // ── Settings > Navigation > Navmesh View: RynthNav's navmesh switches (2026-11-26) ─────────────
@@ -227,6 +318,41 @@ namespace SettingsLayoutTests
             Check(Get(order, d3) == 14, "RynthAi's L reads back as Low only");
         }
 
+        // ── General > Chat Messages: RynthAi's chat pass switches (2026-12-11) ─────────────
+        private static void ChatMessageRows()
+        {
+            Type settings = _engine.GetType("RynthCore.Engine.UI.Data.RynthAiSettings", throwOnError: true)!;
+            Type ctxType = _engine.GetType("RynthCore.Engine.UI.Data.RynthAiSettingsJsonContext", throwOnError: true)!;
+            object ctx = ctxType.GetProperty("Default", All)!.GetValue(null)!;
+            var info = (System.Text.Json.Serialization.Metadata.JsonTypeInfo)ctxType.GetProperty("RynthAiSettings", All)!.GetValue(ctx)!;
+            object Parse(string json) => System.Text.Json.JsonSerializer.Deserialize(json, info)!;
+            object? P(object s, string name) => settings.GetProperty(name, All)!.GetValue(s);
+            object? Row(string label)
+            {
+                foreach (object t in Tabs)
+                    if (Name(t) == "General")
+                        foreach (object r in Rows(t))
+                            if (Label(r).Trim() == label) return r;
+                return null;
+            }
+            bool Visible(object row, object s) => (bool)row.GetType().GetMethod("IsVisible")!.Invoke(row, new[] { s })!;
+            double Get(object row, object s) => (double)((Delegate)row.GetType().GetProperty("Get")!.GetValue(row)!).DynamicInvoke(s)!;
+            void Set(object row, object s, double v) => ((Delegate)row.GetType().GetProperty("Set")!.GetValue(row)!).DynamicInvoke(s, v);
+
+            object? details = Row("Show Loot Details"), casting = Row("Show Casting"), notes = Row("Show Progress Notes");
+            Check(details != null && casting != null && notes != null, "General has Show Loot Details, Show Casting and Show Progress Notes");
+            if (details == null || casting == null || notes == null) return;
+            Check(KeyOf(details) == "General/Chat Messages/Show Loot Details", $"under Chat Messages (got {KeyOf(details)})");
+            object older = Parse("{\"ChatLootPickups\":true}");
+            Check(!Visible(details, older) && !Visible(casting, older) && !Visible(notes, older), "hidden for a RynthAi that doesn't send them");
+            Check(P(older, "ChatCasting") == null && P(older, "ChatStatus") == null, "...and nothing is sent back");
+            object s = Parse("{\"ChatLootDetails\":false,\"ChatCasting\":false,\"ChatStatus\":true}");
+            Check(Visible(details, s) && Visible(casting, s) && Visible(notes, s), "shown once RynthAi sends them");
+            Check(Get(details, s) == 0 && Get(casting, s) == 0 && Get(notes, s) == 1, "RynthAi's values read back");
+            Set(casting, s, 1);
+            Check((bool?)P(s, "ChatCasting") == true, "ticking Show Casting sets it");
+        }
+
         // ── The tabs, in order, and the sidebar's groups ───────────────────────────────
         private static void TabList()
         {
@@ -278,6 +404,7 @@ namespace SettingsLayoutTests
             var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "Misc//Auto Cram",                                              // the same switch as Inventory > Packs > Enable Autocram
+                "Display/Text Size (in-game panels)/Damage",                    // the Damage panel's row, labelled Monsters since 2026-12-04
                 "Recharge/Helper Settings (%) — NOT WIRED YET/Heal Others",    // inert sliders: hidden until they do something
                 "Recharge/Helper Settings (%) — NOT WIRED YET/Re-stam Others",
                 "Recharge/Helper Settings (%) — NOT WIRED YET/Infuse Others",
@@ -290,6 +417,8 @@ namespace SettingsLayoutTests
                 {
                     // Auto Cram's pin goes to the one Autocram switch left; the inert sliders' pins go nowhere.
                     if (key == "Misc//Auto Cram") Check(now != null && RowOf(now) is { } r && Label(r) == "Enable Autocram", $"{key} -> Enable Autocram (got {now})");
+                    else if (key == "Display/Text Size (in-game panels)/Damage")
+                        Check(now == "Interface/Text Size (in-game panels)/Monsters", $"{key} -> the Monsters (Damage panel) text size row (got {now})");
                     else Check(now == null, $"{key}: its row is gone, so the pin leads nowhere (got {now})");
                     continue;
                 }
@@ -305,6 +434,9 @@ namespace SettingsLayoutTests
             Check(Migrate("Misc//Video patch") == "Game Client/Performance/Video patch", "Misc//Video patch -> Game Client/Performance/Video patch");
             Check(Migrate("Spell Combat/Ring Spell Override/Min Ring Targets") == "Spell Combat/Ring Spell Override/Min Ring Targets", "a pin that didn't move stays as it is");
             Check(Migrate("Nowhere/At All/Nothing") == null, "a key no layout ever had leads nowhere (kept in the file, not drawn)");
+            // 2026-12-04: one Use AC's bags (Interface), and its old Inventory pin follows it; the Damage text size row says Monsters.
+            Check(Migrate("Inventory/AC's Own Bags/AC's own bags") == "Interface/Hide The Game's Own/AC's own bags", "the Inventory bags pin -> Interface");
+            Check(Migrate("Interface/Text Size (in-game panels)/Damage") == "Interface/Text Size (in-game panels)/Monsters", "the Damage text size pin -> Monsters");
         }
 
         // ── /rc settings <old name> still opens the tab ───────────────────────────────
@@ -364,6 +496,24 @@ namespace SettingsLayoutTests
                 Check(Where(label) == key, $"{label} is at {key} (got {Where(label) ?? "nothing"})");
             Check(Where("Auto Cram") == null, "the duplicate Auto Cram row is gone (Inventory > Packs > Enable Autocram stays)");
             Check(Where("Heal Others") == null, "the inert Helper sliders are hidden");
+        }
+
+        // The Settings dropdown search (SettingsRows.ComboMatch / FirstComboMatch).
+        private static void ComboSearch()
+        {
+            Type rows = _engine.GetType("RynthCore.Engine.ImGuiBackend.Panels.SettingsRows", throwOnError: true)!;
+            bool Match(string item, string q) => (bool)rows.GetMethod("ComboMatch", All)!.Invoke(null, new object[] { item, q })!;
+            int First(string[] items, string q) => (int)rows.GetMethod("FirstComboMatch", All)!.Invoke(null, new object[] { items, q })!;
+            int min = (int)rows.GetField("ComboSearchMinItems", All)!.GetValue(null)!;
+            Check(min == 8, $"a dropdown of 8 or more gets the search box (got {min})");
+            Check(Match("Portal Recall Gem", ""), "an empty search shows everything");
+            Check(Match("Portal Recall Gem", "recall"), "the search ignores case");
+            Check(Match("Portal Recall Gem", "  Gem "), "spaces around the search are ignored");
+            Check(!Match("Lifestone Recall", "gem"), "a non-match is hidden");
+            string[] gems = { "Aerlinthe Recall Gem", "Lifestone Recall", "Portal Recall Gem", "Sanctuary Gem" };
+            Check(First(gems, "lifestone") == 1, "Enter picks the first match");
+            Check(First(gems, "gem") == 0, "Enter picks the first of several matches, in list order");
+            Check(First(gems, "nothing like it") == -1, "no match: Enter picks nothing");
         }
 
         private static int Finish()

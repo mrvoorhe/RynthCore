@@ -66,11 +66,14 @@ namespace PanelLayoutTests
                 Run(HotReloadWithTheNameNotKnownYet);
                 Run(TheDefaultIsOnlyReadInUse);
                 Run(CommandReplies);
+                Run(NamedLayouts);
                 Run(PulledOnScreenNeverMovesTheSavedSpot);
                 Run(TheBarKeepsItsHome);
                 Run(HomeSurvivesAReloadThroughTheStore);
                 Run(PopOutsFollowTheGameWindowAndStayOnScreen);
                 Run(BringWindowsBack);
+                Run(PopOutAfterADockUsesTheLastSpot);
+                Run(AMonitorUnpluggedAndPluggedBackIn);
             }
             finally
             {
@@ -906,6 +909,62 @@ namespace PanelLayoutTests
             NoTempFiles(root);
         }
 
+        // R-20261127-150927-7938 "save your screen layout and load it on others via chat commands" (2026-12-01:
+        // named layouts). /rc layout save|load|list|delete <name>.
+        private static void NamedLayouts()
+        {
+            Case("/rc layout save|load|list|delete: parsing");
+            Eq(PanelLayoutPolicy.ParseCommand("save Raid Setup", out string n), LayoutCommand.SaveNamed, "save <name>");
+            Eq(n, "Raid Setup", "the name as typed, spaces and case kept");
+            Eq(PanelLayoutPolicy.ParseCommand("LOAD  Raid  Setup", out n), LayoutCommand.LoadNamed, "load, any case");
+            Eq(n, "Raid Setup", "the name's spacing made single");
+            Eq(PanelLayoutPolicy.ParseCommand("delete Old", out n), LayoutCommand.DeleteNamed, "delete <name>");
+            Eq(PanelLayoutPolicy.ParseCommand(" list "), LayoutCommand.ListNamed, "list");
+            foreach (string bad in new[] { "save", "load", "delete", "save a/b", "load _x", "save " + new string('x', 41), "save dots." })
+                Eq(PanelLayoutPolicy.ParseCommand(bad, out _), LayoutCommand.Invalid, $"'{bad}' is not a form");
+            Check(PanelLayoutPolicy.LayoutNameProblem("Main (2) - Mule's") == null, "letters, digits, spaces, - ( ) ' are fine");
+            Check(PanelLayoutPolicy.LayoutNameProblem("a:b") != null, "':' isn't");
+            foreach (string ok in new[] { "layout save Main", "layout load Main", "layout list", "layout delete Main" })
+            {
+                ChatVerbCheck c = ChatCommandReplies.Check(ok);
+                Check(c.Problem == null && c.Verb?.Name == "layout", $"'/rc {ok}' runs");
+            }
+            Check(ChatCommandReplies.Check("layout save").Problem == PanelLayoutPolicy.Usage, "'/rc layout save' alone answers with the usage");
+            Check(PanelLayoutPolicy.Usage.Contains("save <name>") && PanelLayoutPolicy.Usage.Contains("load <name>"), "the usage names them");
+
+            Case("named layouts: where, list, load's copy, delete");
+            string root = Path.Combine(_root, "named");
+            LayoutFiles main = PanelLayoutPolicy.NamedFiles(root, " Main ");
+            Eq(main.PanelState, Path.Combine(root, "layouts", "_saved", "Main", "panel_state.txt"), "kept under layouts\\_saved\\<name>");
+            Eq(PanelLayoutFiles.NamedLayouts(PanelLayoutPolicy.NamedFolder(root)).Count, 0, "none yet");
+            var who = new LayoutOwner("Server One", "Character A");
+            LayoutFiles character = PanelLayoutPolicy.CharacterFiles(root, who);
+            PanelLayoutFiles.WriteText(character.PanelState, "panel=chat 10 20\n");
+            PanelLayoutFiles.WriteText(character.ImGuiIni, "[Window][A]\nPos=1,2\n");
+            // save: the character's windows as they are now go into the named pair (MakeDefault's copy).
+            PanelLayoutFiles.MakeDefault(character, main, "panel=chat 30 40\n", null);
+            Eq(File.ReadAllText(main.PanelState), "panel=chat 30 40\n", "save: the store's text now");
+            Eq(File.ReadAllText(main.ImGuiIni), "[Window][A]\nPos=1,2\n", "save: the character's imgui.ini");
+            PanelLayoutFiles.MakeDefault(character, PanelLayoutPolicy.NamedFiles(root, "Alt"), "x\n", "[ini]\n");
+            Directory.CreateDirectory(Path.Combine(PanelLayoutPolicy.NamedFolder(root), "_deleted"));
+            var names = PanelLayoutFiles.NamedLayouts(PanelLayoutPolicy.NamedFolder(root));
+            Check(names.SequenceEqual(new[] { "Alt", "Main" }), "list: sorted, _deleted left out: " + string.Join(",", names));
+            // load: another character's files become the named pair's (CopyOver from it).
+            LayoutFiles other = PanelLayoutPolicy.CharacterFiles(root, new LayoutOwner("Server One", "Character B"));
+            PanelLayoutFiles.CopyOver(main, other);
+            Eq(File.ReadAllText(other.PanelState), "panel=chat 30 40\n", "load: the panel places copied over");
+            Eq(File.ReadAllText(other.ImGuiIni), "[Window][A]\nPos=1,2\n", "load: the ImGui windows copied over");
+            // delete: moved aside, never erased.
+            Check(PanelLayoutFiles.DeleteNamed(PanelLayoutPolicy.NamedFolder(root), "Main"), "delete: done");
+            Check(!File.Exists(main.PanelState), "gone from the list's folder");
+            Check(Directory.GetDirectories(Path.Combine(PanelLayoutPolicy.NamedFolder(root), "_deleted")).Any(d => Path.GetFileName(d).StartsWith("Main ")),
+                "kept in _deleted");
+            Check(!PanelLayoutFiles.DeleteNamed(PanelLayoutPolicy.NamedFolder(root), "Main"), "delete again: nothing there");
+            Check(PanelLayoutPolicy.ListReply(new[] { "Alt" }).Contains("Alt") && PanelLayoutPolicy.ListReply(Array.Empty<string>()).StartsWith("No saved layouts"),
+                "the list's words");
+            Check(PanelLayoutPolicy.NoSuchLayout("Main", new[] { "Alt" }).Contains("No saved layout 'Main'"), "load of one that isn't there says so");
+        }
+
         private static void CommandReplies()
         {
             Case("/rc layout: parsing");
@@ -1010,6 +1069,30 @@ namespace PanelLayoutTests
             Eq(PanelLayoutPolicy.ParseCommand("reset confirm"), LayoutCommand.ResetConfirm, "the button's command is reset confirm");
         }
 
+        // ── pop-outs: the spot a pop-out opens at (Spotted by SilentKelpie, rynth PR #6) ──
+
+        private static void PopOutAfterADockUsesTheLastSpot()
+        {
+            Case("pop-outs: which spot a pop-out opens at");
+            // Reopened from the saved layout, or still saved as popped out: its saved spot, setting or not.
+            Check(PopOutPlacement.OpensAtSavedSpot(400, 300, savedPopped: false, fromSaved: true, returnToLastSpot: false), "reopen from the layout");
+            Check(PopOutPlacement.OpensAtSavedSpot(400, 300, savedPopped: true, fromSaved: false, returnToLastSpot: false), "still saved as popped out");
+            // Popped out, moved, docked, popped out again: the dock kept the spot but marked it docked.
+            Check(PopOutPlacement.OpensAtSavedSpot(400, 300, savedPopped: false, fromSaved: false, returnToLastSpot: true),
+                "after a dock, setting on: the last pop-out spot");
+            Check(!PopOutPlacement.OpensAtSavedSpot(400, 300, savedPopped: false, fromSaved: false, returnToLastSpot: false),
+                "after a dock, setting off: where it sits, as before");
+            // A spot on a monitor left of or above the main one is a real spot.
+            Check(PopOutPlacement.OpensAtSavedSpot(-1500, 0, false, false, true), "a negative left is a spot");
+            Check(PopOutPlacement.OpensAtSavedSpot(0, -200, false, false, true), "a negative top is a spot");
+            // Never popped out (no spot saved): where it sits, whatever else is true.
+            foreach (bool popped in new[] { false, true })
+                foreach (bool fromSaved in new[] { false, true })
+                    foreach (bool setting in new[] { false, true })
+                        Check(!PopOutPlacement.OpensAtSavedSpot(0, 0, popped, fromSaved, setting),
+                            $"no spot saved (popped {popped}, from saved {fromSaved}, setting {setting})");
+        }
+
         // ── pop-outs: following the game window, on the screen (2026-11-24 report) ──
 
         private static void PopOutsFollowTheGameWindowAndStayOnScreen()
@@ -1101,6 +1184,145 @@ namespace PanelLayoutTests
             Eq(PopOutPlacement.GatherReply(1, 1), "Brought 1 popped-out window onto the game window.", "one");
             Eq(PopOutPlacement.GatherReply(3, 2), "Brought 3 popped-out windows onto the game window (1 already there).", "some already there");
             Check(ChatCommandReplies.KindOfLine(PopOutPlacement.GatherReply(3, 3)) != ChatReplyKind.Fail, "a success isn't red");
+        }
+
+        // 2026-11-27: the second monitor unplugged while the game ran, then plugged back in. The pop-outs are
+        // from a real layout backed up before the hand fix.
+        // The monitor list is the test's: the engine reads it from EnumDisplayMonitors (LayeredWindow.WorkAreas).
+        private static void AMonitorUnpluggedAndPluggedBackIn()
+        {
+            var primary = new ScreenRect(0, 0, 2560, 1400);             // DISPLAY2, 2560x1440 above a 40 px taskbar
+            var right = new ScreenRect(2560, 0, 4480, 1440);            // the monitor that was unplugged
+            ScreenRect[] two = { primary, right }, one = { primary };
+            var game = ScreenRect.FromSize(3, 26, 1920, 1080);          // the game window's client area
+
+            Case("display change: on the screen or not");
+            Check(PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(100, 100, 400, 300), one), "wholly on a work area");
+            Check(PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(1929, 1117, 1053, 270), two), "across two monitors that touch: on the screen");
+            Check(!PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(1929, 1117, 1053, 270), one), "...half off once the right one is gone");
+            Check(!PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(3850, 12, 630, 1018), one), "wholly on the gone monitor: off");
+            Check(!PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(100, 1300, 400, 300), one), "over the taskbar: not on the work area");
+            Check(!PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(2400, 1300, 400, 120), two), "in the corner under the primary's taskbar, beside the other: off");
+            Check(!PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(0, 0, 10, 10), Array.Empty<ScreenRect>()), "no monitors: nothing fits");
+            ScreenRect[] stacked = { new ScreenRect(0, 0, 1920, 1080), new ScreenRect(0, 1080, 1920, 2160) };
+            Check(PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(500, 900, 400, 400), stacked), "across stacked monitors: on");
+            ScreenRect[] offset = { new ScreenRect(0, 0, 1920, 1080), new ScreenRect(1920, 200, 3840, 1280) };
+            Check(!PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(1800, 100, 300, 300), offset), "across two monitors at different heights, into the gap: off");
+
+            Case("display change: which monitor a pull goes to");
+            Eq(PopOutPlacement.PickArea(ScreenRect.FromSize(1929, 1117, 1053, 270), one, game), primary, "the one it is mostly on");
+            ScreenRect leftOfGame = new(-1920, 0, 0, 1040);
+            ScreenRect[] leftAndPrimary = { leftOfGame, primary };
+            Eq(PopOutPlacement.PickArea(ScreenRect.FromSize(3850, 12, 630, 1018), leftAndPrimary, game), primary, "wholly off: the game window's monitor");
+            Eq(PopOutPlacement.PickArea(ScreenRect.FromSize(3850, 12, 630, 1018), leftAndPrimary, null), primary, "no game window: the nearest one");
+            Eq(PopOutPlacement.PickArea(ScreenRect.FromSize(-5000, 12, 630, 300), leftAndPrimary, null), leftOfGame, "...from the left too");
+            Eq(PopOutPlacement.PickArea(ScreenRect.FromSize(-5000, 12, 630, 300), leftAndPrimary, game), primary, "...but the game window's monitor first");
+
+            Case("display change: unplugged");
+            var pops = new (string Title, int Left, int Top, int W, int H)[]
+            {
+                ("Chat", 1929, 1117, 1053, 270),
+                ("Threads", 3850, 12, 630, 1018),
+                ("Chat 2", 3876, 1034, 593, 362),
+                ("RynthAi", 2256, 1118, 304, 175),
+            };
+            var homes = new PopOutHome[pops.Length];
+            var at = new (int Left, int Top)[pops.Length];
+            for (int i = 0; i < pops.Length; i++)
+            {
+                homes[i] = new PopOutHome();
+                homes[i].Set(pops[i].Left, pops[i].Top);
+                at[i] = (pops[i].Left, pops[i].Top);
+                Check(!homes[i].Pulled, $"{pops[i].Title}: at its home before");
+            }
+            var unplugged = new (PopOutPlacement.DisplayStep, int, int)[]
+            {
+                (PopOutPlacement.DisplayStep.Pull, 2560 - 1053, 1117),          // half off the right: pulled in
+                (PopOutPlacement.DisplayStep.Pull, 2560 - 630, 12),             // on the gone monitor: onto the game's, at the edge
+                (PopOutPlacement.DisplayStep.Pull, 2560 - 593, 1034),           // ...its height fits above the taskbar
+                (PopOutPlacement.DisplayStep.Stay, 2256, 1118),                 // on the primary, wholly: untouched
+            };
+            for (int i = 0; i < pops.Length; i++)
+            {
+                var p = homes[i].OnDisplayChange(at[i].Left, at[i].Top, pops[i].W, pops[i].H, one, game);
+                Eq((p.Step, p.Left, p.Top), unplugged[i], $"{pops[i].Title}: after the unplug");
+                at[i] = (p.Left, p.Top);
+                Check(PopOutPlacement.FitsOnScreen(ScreenRect.FromSize(p.Left, p.Top, pops[i].W, pops[i].H), one), $"{pops[i].Title}: wholly on the screen left");
+                Eq((homes[i].Left, homes[i].Top), (pops[i].Left, pops[i].Top), $"{pops[i].Title}: its home is kept");
+                Eq(homes[i].Pulled, p.Step == PopOutPlacement.DisplayStep.Pull, $"{pops[i].Title}: pulled only when moved");
+            }
+
+            Case("display change: another change with the monitor still gone");
+            for (int i = 0; i < pops.Length; i++)
+            {
+                var p = homes[i].OnDisplayChange(at[i].Left, at[i].Top, pops[i].W, pops[i].H, one, game);
+                Eq(p.Step, PopOutPlacement.DisplayStep.Stay, $"{pops[i].Title}: already drawn there: stays");
+                Eq(homes[i].Pulled, i < 3, $"{pops[i].Title}: still pulled (or not)");
+            }
+
+            Case("display change: plugged back in");
+            for (int i = 0; i < pops.Length; i++)
+            {
+                var p = homes[i].OnDisplayChange(at[i].Left, at[i].Top, pops[i].W, pops[i].H, two, game);
+                Eq((p.Left, p.Top), (pops[i].Left, pops[i].Top), $"{pops[i].Title}: back at its home");
+                Eq(p.Step, i < 3 ? PopOutPlacement.DisplayStep.Home : PopOutPlacement.DisplayStep.Stay, $"{pops[i].Title}: the step");
+                Check(!homes[i].Pulled, $"{pops[i].Title}: not pulled any more");
+                at[i] = (p.Left, p.Top);
+            }
+
+            Case("display change: the player drags a pulled pop-out");
+            var threads = new PopOutHome();
+            threads.Set(3850, 12);
+            var pull = threads.OnDisplayChange(3850, 12, 630, 1018, one, game);
+            Eq((pull.Left, pull.Top, threads.Pulled), (1930, 12, true), "pulled at the unplug");
+            threads.Set(1000, 200);   // the drag's end (ImGuiPopOuts.NotifyMoved): its spot is the home now
+            Eq((threads.Left, threads.Top, threads.Pulled), (1000, 200, false), "the dragged spot is its home");
+            var after = threads.OnDisplayChange(1000, 200, 630, 1018, two, game);
+            Eq((after.Step, after.Left, after.Top), (PopOutPlacement.DisplayStep.Stay, 1000, 200), "the replug leaves it where the player put it");
+
+            Case("display change: a pulled pop-out pushed further by its own growth");
+            var bar = new PopOutHome();
+            bar.Set(3000, 100);
+            var barPull = bar.OnDisplayChange(3000, 100, 400, 40, one, game);
+            Eq((barPull.Left, barPull.Top), (2160, 100), "the popped-out bar pulled in");
+            bar.DrawnAt(1960, 100);   // it grew to 600 wide; EnsureOnScreen moved it further (not saved)
+            Eq((bar.Left, bar.Top, bar.Pulled), (3000, 100, true), "the home stays, it is still pulled");
+            var barBack = bar.OnDisplayChange(1960, 100, 600, 40, two, game);
+            Eq((barBack.Step, barBack.Left, barBack.Top), (PopOutPlacement.DisplayStep.Home, 3000, 100), "back home at the replug");
+
+            Case("display change: a pop-out with no home yet, and no monitor information");
+            var fresh = new PopOutHome();
+            var none = fresh.OnDisplayChange(2600, 50, 300, 200, one, game);
+            Eq((fresh.IsSet, fresh.Left, fresh.Top), (true, 2600, 50), "the spot it is at is its home");
+            Eq((none.Step, none.Left), (PopOutPlacement.DisplayStep.Pull, 2260), "...and it is pulled on");
+            var unknown = new PopOutHome();
+            unknown.Set(3850, 12);
+            Eq(unknown.OnDisplayChange(3850, 12, 630, 1018, Array.Empty<ScreenRect>(), game).Step, PopOutPlacement.DisplayStep.Stay, "no monitors found: stays");
+
+            Case("display change: the pull is never saved (source)");
+            string popOuts = File.ReadAllText(FindUp(Path.Combine("src", "RynthCore.Engine", "ImGui", "ImGuiPopOuts.cs")));
+            int start = popOuts.IndexOf("public static void OnDisplayChanged()", StringComparison.Ordinal);
+            int end = start < 0 ? -1 : popOuts.IndexOf("public static void Close(", start, StringComparison.Ordinal);
+            Check(start > 0 && end > start, "found ImGuiPopOuts.OnDisplayChanged");
+            if (start > 0 && end > start)
+            {
+                string body = popOuts[start..end];
+                foreach (string save in new[] { "NotifyMoved(", "OnPopOutGeometry(", "SaveAnchor(", "OnMoved(", "PanelStateStore", "Home.Set(" })
+                    Check(!body.Contains(save, StringComparison.Ordinal), $"the display change's move never calls {save}");
+                Check(body.Contains("window.Move(", StringComparison.Ordinal), "it moves the window with Move (OnMoved suppressed)");
+            }
+            string layered = File.ReadAllText(FindUp(Path.Combine("src", "RynthCore.Engine", "UI", "LayeredWindow.cs")));
+            Check(layered.Contains("else if (DisplayLayoutWatch.Settling)", StringComparison.Ordinal), "an OS move during a display change isn't reported as the player's");
+        }
+
+        private static string FindUp(string relative)
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            {
+                string candidate = Path.Combine(dir.FullName, relative);
+                if (File.Exists(candidate)) return candidate;
+            }
+            throw new FileNotFoundException(relative);
         }
 
         // ── helpers ────────────────────────────────────────────────────────

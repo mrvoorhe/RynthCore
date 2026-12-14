@@ -85,5 +85,24 @@ internal static class PluginContractVersion
     /// <summary>The API version with CameraAction.</summary>
     public const uint Camera = 99;
 
-    public const uint Current = 99;
+    // v100: GetPlayerPick(objectId*, kind*) -> seq: the player's last pick (Compatibility\PlayerPicks.cs), a selection
+    //      of their own (not one made through this API, right after their own mouse button or key) or a middle-click
+    //      on the 3D view (AC's object under the cursor, SmartBoxMouseHooks; the selection is unchanged); and
+    //      GetCreatureAttributes(id, values*6, enchantBits*): a creature's six attributes from its last successful
+    //      assess (AppraisalHooks). For an appraisal window that stays on the player's pick while a bot selects
+    //      (RynthDefective's Appraisal, feature/appraisal-window, 2026-11-28). The SDK's HasPlayerPick /
+    //      GetPlayerPick / RynthPickKind, HasCreatureAttributes / TryGetCreatureAttributes. Also: a plugin's sections
+    //      manifest may declare 12 windows (SectionManifest.MaxWindows, was 8). PROVISIONAL: whichever
+    //      branch merges second renumbers.
+    /// <summary>The API version with GetPlayerPick and GetCreatureAttributes.</summary>
+    public const uint PlayerPick = 100;
+
+    // v101: no table change. GetPlayerPick reports kind 3 (Hotkey): the player's "Appraise the selected / hovered
+    //      object" hotkey (Settings > Hotkeys; the object under the mouse, else the selection). A plugin that lets the
+    //      player turn the middle-click off (RynthDefective's Appraisal trigger) needs this engine, or the player is
+    //      left with no way to appraise. The SDK's HasAppraiseHotkey (2026-12-11).
+    /// <summary>The API version whose GetPlayerPick reports the Appraise hotkey (kind 3).</summary>
+    public const uint AppraiseHotkey = 101;
+
+    public const uint Current = 101;
 }

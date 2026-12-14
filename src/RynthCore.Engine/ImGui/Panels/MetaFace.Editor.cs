@@ -82,8 +82,10 @@ internal sealed partial class MetaFace
     private bool _ruleNameActive, _focusRuleName;
 
     private const string BackLabel = PhosphorIcons.ArrowLeft + " Back";
+    private const string CloseLabel = PhosphorIcons.X + " Close";   // Back in the Edit Meta Rule window
     private const string AddLabel = PhosphorIcons.Plus + " Add";
     private const string SetCurrentLabel = PhosphorIcons.MapPin + " Set current";
+    private const string EmbedLoadedLabel = PhosphorIcons.Path + " Embed loaded";
 
     // =====================================================================
     //  Open / save / leave
@@ -122,6 +124,7 @@ internal sealed partial class MetaFace
             ? "Another meta was loaded while you edited a rule; your last change to it was not saved."
             : "Another meta was loaded, so the rule editor closed.";
         _listNoteAt = NowMs;
+        if (RuleOnly) Classic.ClassicMetaEdits.Note(_listNote);   // the window shuts: say why on the Meta tab
     }
 
     private static string EditFileOf(string? metaPath) =>
@@ -151,20 +154,25 @@ internal sealed partial class MetaFace
         if (!_autosave.Take()) return;
         MetaRuleDto send = _editRule.Clone();
         send.Name = send.Name.Trim();   // the box keeps a space you just typed; the rule doesn't
+        // "Embed loaded" goes to RynthAi with this save only (it copies the loaded route then); the
+        // rule RynthAi keeps, and so every copy here, has the plain route name.
+        MetaRuleDto plain = send.Clone();
+        MetaRuleEdit.StripLoadedMarker(plain);
+        MetaRuleEdit.StripLoadedMarker(_editRule);
         if (_editIndex < 0)
         {
             _editIndex = _data.Rules.Count;   // add_rule appends
             SendEdit(new MetaCmd { Op = "add_rule", Rule = send });
-            _data.Rules.Add(send.Clone());
+            _data.Rules.Add(plain.Clone());
         }
         else
         {
             // Commands address rules by index: find the rule again in case the snapshot moved it.
             if (_lastSaved != null) _editIndex = MetaRuleEdit.Locate(_data.Rules, _lastSaved, _editIndex);
             SendEdit(new MetaCmd { Op = "update_rule", Index = _editIndex, Rule = send });
-            if (_editIndex < _data.Rules.Count) _data.Rules[_editIndex] = send.Clone();
+            if (_editIndex < _data.Rules.Count) _data.Rules[_editIndex] = plain.Clone();
         }
-        _lastSaved = send.Clone();
+        _lastSaved = plain;
         RebuildCaches();
     }
 
@@ -199,13 +207,14 @@ internal sealed partial class MetaFace
         float w = size.X;
 
         // [<- Back]  New rule / Edit rule                Saved
-        float backW = BtnW(BackLabel, 60);
-        if (Button(BackLabel + "##back", top, new Vector2(backW, 22), Mute, BtnFill, BtnBord))
+        string back = RuleOnly ? CloseLabel : BackLabel;
+        float backW = BtnW(back, 60);
+        if (Button(back + "##back", top, new Vector2(backW, 22), Mute, BtnFill, BtnBord))
         {
             LeaveEditor();
             return;
         }
-        ImGuiNET.ImGui.SetItemTooltip("Back to the rule list (saves this rule)");
+        ImGuiNET.ImGui.SetItemTooltip(RuleOnly ? "Close the window (saves this rule)" : "Back to the rule list (saves this rule)");
         float indW = SaveIndicatorWidth(editor: true);
         ImFontPtr bold = ImGuiFonts.Get(UiFont.UiBold11);
         float tx = top.X + backW + 8;
@@ -551,21 +560,40 @@ internal sealed partial class MetaFace
             }
             if (problemLine) extra = ProblemLine(id, new Vector2(p.X, p.Y + height), width);
         }
-        else if (a.Action == 3)   // Embedded Nav Route: Patrol, nav files, the meta's routes
+        else if (a.Action == MetaRuleEdit.EmbedNav)   // Embedded Nav Route: Patrol, nav files, the meta's routes
         {
-            int sel = IndexOf(_routeValues, a.ActionData);
-            string shown = a.ActionData.Length == 0 ? "Select route..." : sel >= 0 ? _routeLabels[sel] : a.ActionData;
-            int picked = Picker(id, shown, _routeLabels, sel, p, width, height);
+            // "Embed loaded" beside the picker (a RynthAi that reports the loaded route): VTank's way,
+            // the route that is loaded goes into the meta under its name (MetaLoadedRoute).
+            MetaLoadedRoute? loaded = _data.LoadedRoute;
+            float bw = loaded != null ? Math.Min(BtnW(EmbedLoadedLabel, 70), width * 0.5f) : 0;
+            float pw = loaded != null ? Math.Max(30, width - bw - 4) : width;
+            string route = MetaRuleEdit.RouteName(a.ActionData);
+            int sel = IndexOf(_routeValues, route);
+            string shown = route.Length == 0 ? "Select route..." : sel >= 0 ? _routeLabels[sel] : route;
+            int picked = Picker(id, shown, _routeLabels, sel, p, pw, height);
             if (picked >= 0 && _routeValues[picked] != a.ActionData)
             {
                 a.ActionData = _routeValues[picked];   // the name RynthAi looks up, not the list's label
                 _editChanged = true;
             }
             // (The picker's last item is a spacer, so the hover is checked on its rectangle.)
-            if (MetaVocabulary.PatrolRoute.Equals(a.ActionData, StringComparison.OrdinalIgnoreCase)
-                    && !MetaVocabulary.HasRoute(_data, a.ActionData)
-                    && ImGuiNET.ImGui.IsWindowHovered() && ImGuiNET.ImGui.IsMouseHoveringRect(p, p + new Vector2(width, height)))
+            if (MetaVocabulary.PatrolRoute.Equals(route, StringComparison.OrdinalIgnoreCase)
+                    && !MetaVocabulary.HasRoute(_data, route)
+                    && ImGuiNET.ImGui.IsWindowHovered() && ImGuiNET.ImGui.IsMouseHoveringRect(p, p + new Vector2(pw, height)))
                 ImGuiNET.ImGui.SetTooltip("RynthAi's dungeon patrol (/ra dunnav-patrol): a circular hunt through every room of the dungeon you're in. Needs no nav file; only works inside a dungeon.");
+            if (loaded != null)
+            {
+                bool can = loaded.CanEmbed;
+                if (Button((bw >= BtnW(EmbedLoadedLabel, 0) ? EmbedLoadedLabel : PhosphorIcons.Path) + id + "_embed",
+                        new Vector2(p.X + width - bw, p.Y), new Vector2(bw, height), Teal, BtnFill, BtnBord, enabled: can) && can)
+                {
+                    a.ActionData = loaded.Name + MetaRuleEdit.LoadedMarker;
+                    _editChanged = true;
+                }
+                SafeImGui.SetItemTooltip(can
+                    ? $"Embed the loaded nav route, {loaded.Name} ({loaded.Points} {(loaded.Points == 1 ? "point" : "points")}), in this meta.\nThe meta keeps its own copy: it runs with no .nav file."
+                    : loaded.Note);
+            }
         }
         else if (!MetaRuleEdit.ActionTakesData(a.Action) && a.ActionData.Length == 0)
             NoteAt(p, "Nothing to set.", height);
@@ -720,7 +748,7 @@ internal sealed partial class MetaFace
         {
             ImGuiNET.ImGui.PushFont(ImGuiFonts.Get(UiFont.Ui9));
             dl.AddText(new Vector2(p.X, p.Y + (h - ImGuiNET.ImGui.GetFontSize()) * 0.5f), Faded(Mute),
-                _editIndex < 0 ? "Added once it is filled in, or on Back." : "Changes save on their own.");
+                _editIndex < 0 ? (RuleOnly ? "Added once it is filled in, or on Close." : "Added once it is filled in, or on Back.") : "Changes save on their own.");
             ImGuiNET.ImGui.PopFont();
         }
 

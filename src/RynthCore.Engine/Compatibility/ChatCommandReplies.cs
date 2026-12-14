@@ -130,8 +130,12 @@ internal static class ChatCommandReplies
     public const string HotkeyUsage =
         "Usage: /rc hotkey list | add <combo> <action or /command> | remove <combo> | enable|disable <combo> | actions | status | on|off";
 
-    /// <summary>The Classic dashboard look's tabs, in order (RynthAiDashboardState.SetClassicTab's index).</summary>
-    public static readonly string[] ClassicTabNames = { "main", "monsters", "gear", "buffs", "route", "loot", "meta", "tuning" };
+    /// <summary>
+    /// The Classic dashboard look's tabs, in order (RynthAiDashboardState.SetClassicTab's index). Keep in step with
+    /// RynthAiDashboardState.ClassicTabKeys (this file is also built into ChatCommandReplyTests, without it).
+    /// </summary>
+    public static readonly string[] ClassicTabNames =
+        { "options", "profiles", "vitals", "monsters", "items", "consumables", "buffs", "route", "meta", "loot", "advanced" };
 
     private static ChatVerb V(string name, string usage, Func<string, bool>? args, params string[] aliases) =>
         new(name, aliases, usage, args);
@@ -152,7 +156,7 @@ internal static class ChatCommandReplies
     {
         V("vendor", "Usage: /rc vendor list | info | status | buy <id|sel> [n] | sell <id|sel> [id ...]", null),
         V("imgui", "Usage: /rc imgui on|off|fonttest|diag", Words("", "on", "off", "fonttest", "diag")),
-        V("ui", "Usage: /rc ui list | open|close|popout|redock|snap <Panel> | channels | retailvitals [on|off] | retailtoolbar [on|off] | barsize [0-10|+|-|status] | barrows [1-6|+|-] | baricons [2-30|none|+|-]", null),
+        V("ui", "Usage: /rc ui list | open|close|popout|redock|snap <Panel> | channels | retailvitals [on|off] | retailtoolbar [on|off] | retailspellbar [on|off|status] | lootwindow [on|off] | retailloot [on|off] | barsize [0-10|+|-|status] | barrows [1-6|+|-] | baricons [2-30|none|+|-]", null),
         V("chathold", "Usage: /rc chathold [on|off|status]", Words("", "on", "off", "status")),
         V("discord", "Usage: /rc discord [on|off|status|window|test [route]|resume [route]]", null),
         V("plates", PlatesUsage, null, "nameplates"),
@@ -180,9 +184,12 @@ internal static class ChatCommandReplies
         V("skills", "Usage: /rc skills [show|hide|toggle]", PanelArgs),
         V("progression", "Usage: /rc progression (opens the Progress tab)", NoArgs, "progress"),
         V("spells", "Usage: /rc spells [show|hide|toggle]", PanelArgs),
+        // The Rynth spell bar (ImGui/Panels/SpellBarFace): AC's spell favourites, click to cast.
+        V("spellbar", "Usage: /rc spellbar [show|hide|toggle|status]",
+            a => PanelArgs(a) || a.Trim().Equals("status", StringComparison.OrdinalIgnoreCase)),
         V("hotkeys", "Usage: /rc hotkeys (opens Settings > Hotkeys) | /rc hotkeys <verb> (as /rc hotkey)", null),
         V("diagnostics", "Usage: /rc diagnostics (opens Settings > Game Client, the server picker)", NoArgs, "serverpick"),
-        V("settings", "Usage: /rc settings [tab]", null),
+        V("settings", "Usage: /rc settings [tab | words to search for]", null),
         V("shortcuts", "Usage: /rc shortcuts [use <1-18> | set <1-18> [id] | clear <1-18>]", ShortcutsArgs),
         V("keymap", "Usage: /rc keymap check|bind|unbind <action> <key> | dump, e.g. /rc keymap bind UseQuickSlot_10 F11", KeymapArgs),
         V("panels", "Usage: /rc panels [open|close|toggle <id>] | replace <id> <command|off>", PanelsArgs),
@@ -199,10 +206,12 @@ internal static class ChatCommandReplies
         V("actionstate", "Usage: /rc actionstate (the client's item-action gates)", NoArgs, "actions"),
         V("unlockactions", "Usage: /rc unlockactions (opens the client's item-action gates now)", NoArgs, "unlock"),
         V("vitals", "Usage: /rc vitals (the old vitals HUD is gone: /rv plates self)", NoArgs, "hud"),
-        V("layout", "Usage: /rc layout [status] | default | reset [confirm] | here", LayoutArgs),
+        V("layout", "Usage: /rc layout [status] | default | reset [confirm] | here | save <name> | load <name> | list | delete <name>", LayoutArgs),
         // The extra chat windows (ImGui/Panels/ChatWindowFace); its handler checks the arguments
         // (UI/Data/ChatWindows.Parse, whose Usage is this same line).
         V("chatwindow", "Usage: /rc chatwindow [list] | open [tab] | close <2-7|all> | tab <2-7> <tab>", null, "chatwin", "chatwindows"),
+        // The chat windows' Minimal mode (UI/Data/ChatMinimal; its Parse checks the arguments, its Usage is this line).
+        V("chat", "Usage: /rc chat minimal [on|off|status] [all|main|2-7]", null),
         V("uicost", UiCostUsage, null),
         V("webpanel", "Usage: /rc webpanel [status|close]  (status is a redacted one-line report; it never opens a URL)", Words("", "status", "close")),
     };
@@ -212,9 +221,13 @@ internal static class ChatCommandReplies
         "Usage: /rc uicost [on|off|<ms>|now|status]  (alone: now; <ms> = the slow-frame threshold, 5-2000)";
 
     /// <summary>"/rc layout": nothing or status, default, reset, reset confirm, here (any spacing).</summary>
-    private static bool LayoutArgs(string a) =>
-        string.Join(' ', a.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant()
-            is "" or "status" or "default" or "reset" or "reset confirm" or "here";
+    private static bool LayoutArgs(string a)
+    {
+        string[] w = a.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        // save | load | delete <name> (the handler checks the name: PanelLayoutPolicy.LayoutNameProblem).
+        if (w.Length >= 2 && w[0].ToLowerInvariant() is "save" or "load" or "delete") return true;
+        return string.Join(' ', w).ToLowerInvariant() is "" or "status" or "default" or "reset" or "reset confirm" or "here" or "list";
+    }
 
     /// <summary>The verb <paramref name="word"/> names (its name or another spelling), or null.</summary>
     public static ChatVerb? Find(string word)

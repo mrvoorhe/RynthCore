@@ -6,7 +6,8 @@
 //
 //    Routes    one tab per destination: webhook URL, or bot token + channel ID;
 //              which speech channels and which chat tabs it gets, keywords,
-//              and optionally its own pacing; Send test / Resume
+//              and optionally its own pacing; Send test / Resume. Add Rare found /
+//              Add Town Crier make ready-made routes (DiscordNotify), off until switched on
 //    Settings  who relays (the characters it's on for, your own lines, hidden lines),
 //              the message format, and the default pacing and limits
 //    Log       messages sent, rate limits and errors
@@ -104,6 +105,14 @@ internal sealed class ChatDiscordFace : IImGuiPanel
             ChatDiscord.Save();
         }
         ImGuiNET.ImGui.SetItemTooltip("A route is one Discord channel and the chat it receives.");
+        ImGuiNET.ImGui.SameLine();
+        if (ImGuiNET.ImGui.SmallButton("Add Rare found")) AddNotifyRoute(s, DiscordRoute.KindRare);
+        ImGuiNET.ImGui.SetItemTooltip("A ready-made route for rare discoveries (\"You have discovered the ...!\").\n"
+                                      + "Starts off: paste a webhook, then tick Enabled.");
+        ImGuiNET.ImGui.SameLine();
+        if (ImGuiNET.ImGui.SmallButton("Add Town Crier")) AddNotifyRoute(s, DiscordRoute.KindTownCrier);
+        ImGuiNET.ImGui.SetItemTooltip("A ready-made route for what NPCs named Town Crier say or tell you.\n"
+                                      + "Starts off: paste a webhook, then tick Enabled.");
 
         if (s.Routes.Length == 0)
         {
@@ -234,8 +243,12 @@ internal sealed class ChatDiscordFace : IImGuiPanel
             if (ImGuiNET.ImGui.Button("Resume##r_resume")) ChatDiscord.Resume(r);
         }
 
-        DrawSpeech(r);
-        DrawTabs(r);
+        if (r.IsNotify) DrawNotify(r);
+        else
+        {
+            DrawSpeech(r);
+            DrawTabs(r);
+        }
 
         Heading("Filter");
         ImGuiNET.ImGui.SetNextItemWidth(330f);
@@ -273,6 +286,29 @@ internal sealed class ChatDiscordFace : IImGuiPanel
             ImGuiNET.ImGui.SetItemTooltip("Deletes this route and its saved credential (asks first).");
         }
         return remove;
+    }
+
+    private static void AddNotifyRoute(ChatDiscordSettings s, string kind)
+    {
+        DiscordRoute r = ChatDiscordLogic.NewNotifyRoute(kind);
+        s.Routes = new List<DiscordRoute>(s.Routes) { r }.ToArray();
+        ChatDiscord.Save();
+    }
+
+    /// <summary>What a ready-made route (rare found / Town Crier) takes, instead of channels and tabs.</summary>
+    private static void DrawNotify(DiscordRoute r)
+    {
+        Heading("What it sends");
+        if (r.Kind == DiscordRoute.KindRare)
+        {
+            Label("Rare discoveries the server announces.", Text);
+            if (ImGuiNET.ImGui.Checkbox("Everyone's finds, not only mine##r_rare_all", ref r.RareEveryone)) ChatDiscord.Save();
+            ImGuiNET.ImGui.SetItemTooltip("Off: only your own rares (\"You have discovered ...\" or your name).\n"
+                                          + "On: also other players' finds this character sees.");
+        }
+        else
+            Label("What NPCs named Town Crier say or tell you.", Text);
+        Label("Needs the relay switched on for this character (the box at the top).", Mute);
     }
 
     private static void DrawSpeech(DiscordRoute r)

@@ -1188,19 +1188,33 @@ public readonly unsafe struct RynthCoreHost
     /// from the server's wield / contain / drop messages. False when the engine doesn't have it or
     /// can't start yet (no player). Any thread.
     /// </summary>
+    // A guard on the re-reads only: a character has about 25 equip slots.
+    private const int MaxWieldedRead = 1 << 16;
+
     public bool TryGetWieldedItems(out (uint Id, uint Location)[] items)
     {
         items = Array.Empty<(uint, uint)>();
         if (!HasGetWieldedItems) return false;
-        const int Max = 64;
-        uint* ids = stackalloc uint[Max];
-        uint* locs = stackalloc uint[Max];
-        int n = ((delegate* unmanaged[Cdecl]<uint*, uint*, int, int>)_api.GetWieldedItemsFn)(ids, locs, Max);
-        if (n < 0) return false;
-        var list = new (uint, uint)[n];
-        for (int i = 0; i < n; i++) list[i] = (ids[i], locs[i]);
-        items = list;
-        return true;
+        // No fixed cap: the engine writes at most the room given and drops the rest, so a full buffer is
+        // read again with more room. With a fixed 64, an engine that kept used-up arrow stacks had 64+
+        // entries after 38 h of archery and the stack really on was cut off (R-20261203-043816-51ab), and
+        // a weapon in hand read as not wielded and was taken off at each macro start (R-20261205-201024-4d2a).
+        var fn = (delegate* unmanaged[Cdecl]<uint*, uint*, int, int>)_api.GetWieldedItemsFn;
+        for (int room = 64; ; room *= 4)
+        {
+            var ids = new uint[room];
+            var locs = new uint[room];
+            int n;
+            fixed (uint* pi = ids)
+            fixed (uint* pl = locs)
+                n = fn(pi, pl, room);
+            if (n < 0) return false;
+            if (n >= room && room < MaxWieldedRead) continue;
+            var list = new (uint, uint)[n];
+            for (int i = 0; i < n; i++) list[i] = (ids[i], locs[i]);
+            items = list;
+            return true;
+        }
     }
 
     public bool TryGetServerStateJson(out string json)
@@ -1932,6 +1946,60 @@ public readonly unsafe struct RynthCoreHost
     {
         if (!HasCameraAction) return false;
         return ((delegate* unmanaged[Cdecl]<int, int, int>)_api.CameraActionFn)((int)action, pressed ? 1 : 0) == 1;
+    }
+
+    // ── v100: what the player picked; a creature's assessed attributes ─────────
+
+    /// <summary>v100: <see cref="GetPlayerPick"/>. True only on an engine at API 100 or newer that fills it.</summary>
+    public bool HasPlayerPick => _api.Version >= 100 && _api.GetPlayerPickFn != IntPtr.Zero;
+
+    /// <summary>
+    /// v101: <see cref="GetPlayerPick"/> reports <see cref="RynthPickKind.Hotkey"/>, the player's "Appraise the selected /
+    /// hovered object" hotkey (Settings > Hotkeys). Before v101 the key doesn't exist, so a plugin shouldn't send the
+    /// player to it there.
+    /// </summary>
+    public bool HasAppraiseHotkey => _api.Version >= 101 && HasPlayerPick;
+
+    /// <summary>
+    /// v100: the player's last pick: <see cref="RynthPickKind.Selected"/>, a selection of their own (a click in
+    /// the world or a pack, the selection keys, a click on a radar dot or nameplate; never a select through this
+    /// API, so never a bot's), <see cref="RynthPickKind.MiddleClick"/>, a middle-click on the 3D view (the
+    /// object under the cursor; the selection does not change), or <see cref="RynthPickKind.Hotkey"/>, the
+    /// player's Appraise hotkey (the object under the mouse, else the selection; v101+, see HasAppraiseHotkey). Returns the pick's sequence number, which grows
+    /// with every pick (the same object again too): compare it with the last one seen. 0 = no pick yet (or an
+    /// engine before v100). Any thread.
+    /// </summary>
+    public int GetPlayerPick(out uint objectId, out RynthPickKind kind)
+    {
+        objectId = 0;
+        kind = RynthPickKind.None;
+        if (!HasPlayerPick) return 0;
+        uint id = 0, k = 0;
+        int seq = ((delegate* unmanaged[Cdecl]<uint*, uint*, int>)_api.GetPlayerPickFn)(&id, &k);
+        objectId = id;
+        kind = (RynthPickKind)k;
+        return seq;
+    }
+
+    /// <summary>v100: <see cref="TryGetCreatureAttributes"/>. True only on an engine at API 100 or newer that fills it.</summary>
+    public bool HasCreatureAttributes => _api.Version >= 100 && _api.GetCreatureAttributesFn != IntPtr.Zero;
+
+    /// <summary>
+    /// v100: a creature's Strength, Endurance, Quickness, Coordination, Focus and Self (in that order, AC's
+    /// attribute ids 1-6) from its last successful assess, and the assess's enchantment bits (low 9: that
+    /// attribute or vital is enchanted, in the same order then Health, Stamina, Mana; bits 16..24: upward).
+    /// False when the engine has none (never assessed, or only failed rolls). Any thread.
+    /// </summary>
+    public bool TryGetCreatureAttributes(uint objectId, Span<uint> values, out uint enchantBits)
+    {
+        enchantBits = 0;
+        if (!HasCreatureAttributes || values.Length < 6) return false;
+        uint bits = 0;
+        int ok;
+        fixed (uint* p = values)
+            ok = ((delegate* unmanaged[Cdecl]<uint, uint*, uint*, int>)_api.GetCreatureAttributesFn)(objectId, p, &bits);
+        enchantBits = bits;
+        return ok == 1;
     }
 
     // ── v94: a web panel over the game window (number provisional) ───────────

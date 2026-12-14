@@ -20,7 +20,9 @@ namespace RynthCore.Engine.UI.Data;
 /// <summary>One scrollback line. Immutable except its Route, which the pump replaces.</summary>
 internal sealed class ChatLine
 {
-    public ChatLine(long id, string ts, string chan, int chatType, string? sender, string text)
+    /// <param name="npcTell">A tell from an NPC (ChatPlayerText.IsNpcTell on the text as AC
+    /// printed it, which <paramref name="text"/> no longer is once its name links are out).</param>
+    public ChatLine(long id, string ts, string chan, int chatType, string? sender, string text, bool npcTell = false)
     {
         Id = id;
         Timestamp = ts;
@@ -28,9 +30,10 @@ internal sealed class ChatLine
         ChatType = chatType;
         Sender = sender;
         Text = text;
-        ColorKind = ChatLineColors.KindOf(chatType, chan, text);
+        IsNpcTell = npcTell;
+        ColorKind = ChatLineColors.KindOf(chatType, chan, text, npcTell);
         ChatLineColors.NoteKind(ColorKind);
-        IsPlayerChat = ChatPlayerText.IsPlayerChat(chan, chatType, text);
+        IsPlayerChat = !npcTell && ChatPlayerText.IsPlayerChat(chan, chatType, text);
         // The text already names the speaker ("Bob says, ..."); until 2026-09-29
         // the sender was printed in front of it as well ("Bob: Bob says, ...").
         FormattedText = $"{ts} {text}";
@@ -61,11 +64,20 @@ internal sealed class ChatLine
     /// colours; ChatOwnColors "nextspans"): offsets into Text, sorted, not overlapping, or null.
     /// The rest of the line keeps its colour; a rule's colours win (ChatOwnColors.EffectiveSpans).</summary>
     public ChatSpan[]? OwnSpans { get; init; }
+    /// <summary>A tell from an NPC (2026-12-02): its own colour (ChatLineColors.NpcTell), and not player chat.</summary>
+    public bool IsNpcTell { get; }
     /// <summary>"HH:mm:ss text": copy, log and the Avalonia face.</summary>
     public string FormattedText { get; }
     /// <summary>Text a player typed (ChatPlayerText): shown under Channels too, and kept for
     /// "Player chat history" (ChatHistory.MergeKeep). Worked out once here.</summary>
     public bool IsPlayerChat { get; }
+    /// <summary>When the pump took it in (Environment.TickCount64); 0 when not from the pump.</summary>
+    public long ArrivedMs { get; init; }
+    /// <summary>How many times the line came in a row (ChatRepeats: "Collapse repeated lines"); 1 for most.
+    /// Set by the pump before the line is published, never after.</summary>
+    public int Repeat { get; internal set; } = 1;
+    /// <summary>The chat window's own cache for the line (ChatDisplay: its compact form); nothing else reads it.</summary>
+    internal object? DisplayCache;
 
     private ChatRoute _route = ChatRoute.Default;
 

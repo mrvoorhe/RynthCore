@@ -45,6 +45,10 @@ internal sealed class RynthAiSettings
     // RynthAi's Weapons Back After Heals. Nullable: an older RynthAi doesn't send it, and the
     // engine then sends none back (a false would turn it off).
     public bool? RearmAfterVitals { get; set; }
+    // RynthAi's Fast Weapon Swap and Keep Hunting After Death. Nullable: a RynthAi without them doesn't
+    // send them, the rows stay hidden and nothing is sent back.
+    public bool? FastWeaponSwap { get; set; }
+    public bool? KeepHuntingAfterDeath { get; set; }
     public bool StartMacroOnLogin { get; set; }
     public bool PatrolOnLogin { get; set; }
     // RynthAi's Hunt On Login (2026-11-11). Nullable: a RynthAi without it doesn't send it, and then the row is
@@ -92,6 +96,9 @@ internal sealed class RynthAiSettings
     public int? WeaponSwapSettleMs { get; set; }
     public int? WeaponSwapMinHealthPct { get; set; }
     public int? WeaponSwapMinGainPct { get; set; }
+    // RynthAi's Slayer Must Match Element (2026-12-08). Nullable: an older RynthAi doesn't send it, and
+    // then the row is hidden and nothing is sent back.
+    public bool? SlayerMatchesElement { get; set; }
     public bool? PreferDualWield { get; set; }
     public string? OffhandDefault { get; set; }
     // Combat > Targeting. Null until RynthAi sends them; an older RynthAi leaves them alone.
@@ -105,8 +112,14 @@ internal sealed class RynthAiSettings
     // Debuff every monster in range before attacking (RynthAi 2026-11-22, off by default). Null until RynthAi
     // sends it; a save sends null back, which RynthAi leaves alone.
     public bool? DebuffAllBeforeAttacking { get; set; }
+    // Swap to a wand for debuffs, and its "Not while a monster is hitting you" (RynthAi 2026-11-29; off, and on
+    // by default). Buffing > Buff with the best melee-defense wand (off by default). Null until RynthAi sends
+    // them; a save sends null back, which RynthAi leaves alone.
+    public bool? DebuffWithWandInMelee { get; set; }
+    public bool? DebuffWandSkipWhenHit { get; set; }
+    public bool? BuffWandPrefersDefense { get; set; }
     public int TargetNoProgressTimeoutSec { get; set; }
-    public int GiveQueueIntervalMs { get; set; } = 150;
+    public int GiveQueueIntervalMs { get; set; }   // 0 = each give as soon as the server answers the last (RynthAi's default)
     // Recharge
     public int HealAt { get; set; } = 60;
     public int RestamAt { get; set; } = 30;
@@ -131,12 +144,20 @@ internal sealed class RynthAiSettings
     public int StaminaToHealthAt { get; set; } = 30;
     public int StaminaToHealthMinStamina { get; set; } = 20;
     public bool StopMacroOnDeath { get; set; }
+    // RynthAi Leave Game On Death (2026-12-02): 0 off, 1 log out, 2 exit the game. Null until RynthAi sends it;
+    // a save sends null back, which RynthAi leaves alone.
+    public int? LeaveGameOnDeath { get; set; }
     // RynthAi Recall On Death: 0 off, 1 cast DeathRecallSpellId, 2 use the item named DeathRecallItem.
     // An older RynthAi ignores them.
     public int DeathRecallMode { get; set; }
     public int DeathRecallSpellId { get; set; } = 48;   // Primary Portal Recall
     public string DeathRecallItem { get; set; } = string.Empty;
     public bool StopMacroOnNoComponents { get; set; }
+    // RynthAi's Show No Components Warning (2026-11-27, on by default) and Buffing's Use fellowship buffs
+    // in a fellowship (off by default). Null until RynthAi sends them; a save sends null back, which RynthAi
+    // leaves alone (an older RynthAi: the rows are hidden).
+    public bool? ShowNoComponentsWarning { get; set; }
+    public bool? UseFellowshipBuffs { get; set; }
     // Recall When Low On Components (RynthAi's RynthAiPlugin.LowComponents.cs). An older RynthAi ignores them.
     public bool LowCompsRecall { get; set; }
     public int LowCompsTaperMin { get; set; } = 10;
@@ -199,6 +220,7 @@ internal sealed class RynthAiSettings
     public int ApproachRange { get; set; } = 4;
     public double CorpseApproachRangeMax { get; set; } = 10.0;
     public double CorpseApproachRangeMin { get; set; } = 2.0;
+    public bool? WalkToCorpseMin { get; set; }   // RynthAi 2026-12-11; absent (an older RynthAi) = row hidden
     // Navigation
     public bool BoostNavPriority { get; set; }
     /// <summary>
@@ -239,6 +261,8 @@ internal sealed class RynthAiSettings
     public float? OutdoorHuntRange { get; set; }             // yd from the character: how far the next monster may be
     public float? OutdoorHuntRadius { get; set; }            // yd from where the hunt started (0 = anywhere)
     public int? OutdoorHuntPick { get; set; }                // what it goes for: 0 nearest monster, 1 biggest pack, 2 most XP
+    // RynthAi's monster location tracker (2026-12-11). Null = a RynthAi without it: the row hides.
+    public bool? TrackMobLocations { get; set; }
     public bool OpenDoors { get; set; }
     public float OpenDoorRange { get; set; } = 5f;
     // RynthAi OpenDoorsOnPathOnly: Open Doors opens only a closed door on the path of travel. An older plugin ignores it.
@@ -271,10 +295,18 @@ internal sealed class RynthAiSettings
     // RynthAi's unticked prots and banes (buff base names). Null = never received from RynthAi:
     // sent back as null, which RynthAi reads as "unchanged".
     public System.Collections.Generic.List<string>? DisabledBuffs { get; set; }
+    // The Classic Buffs tab's two lists (2026-12-12): Extra Buff Spells (spell ids, cast on top of the buff
+    // list) and Blacklisted Buff Families (spell family ids, never cast). Null = this RynthAi doesn't send
+    // them (older): sent back as null, which RynthAi reads as "unchanged". Replaced, never edited in place
+    // (a clone shares the list with the snapshot it was made from).
+    public System.Collections.Generic.List<int>? ExtraBuffSpellIds { get; set; }
+    public System.Collections.Generic.List<int>? BlacklistedBuffFamilies { get; set; }
     // Buffing's Idle Margin (minutes) and Skip buffs this character can't use (rows since 2026-11-11).
     // Null until RynthAi sends them (0 is a real margin); a save sends null back, which RynthAi leaves alone.
     public int? RebuffIdleMarginMinutes { get; set; }
     public bool? SkipUnusableBuffs { get; set; }
+    // Recast dispelled buffs in a fight (2026-12-01: recasting dispels is an option). Null until RynthAi sends it.
+    public bool? RecastDispelledInFight { get; set; }
     public int BuffMinSkillLevelTier1 { get; set; } = 35;
     public int BuffMinSkillLevelTier2 { get; set; } = 85;
     public int BuffMinSkillLevelTier3 { get; set; } = 135;
@@ -303,6 +335,16 @@ internal sealed class RynthAiSettings
     public int? ChestRelockWaitSec { get; set; }
     public string? LootByNames { get; set; }
     public float? LootByNameRadius { get; set; }
+    // Loot chat lines (General > Chat Messages, 2026-12-09), null until RynthAi sends them:
+    // "[RynthAi] Looted [Keep] Pyreal" (each pickup) and "[RynthAi] Pyreal: [Keep] Pyreal" (which
+    // rule an item matches). The names of the Chat Messages switches (feature/chat-toggles).
+    public bool? ChatLootPickups { get; set; }
+    public bool? ChatLootRule { get; set; }
+    // The chat pass (2026-12-11), null until RynthAi sends them: loot details ("Loot rule:", "Nothing on
+    // <corpse> matches", Keep # counts), "Casting: <spell>" lines, and progress notes (rebuff done, route).
+    public bool? ChatLootDetails { get; set; }
+    public bool? ChatCasting { get; set; }
+    public bool? ChatStatus { get; set; }
     public int LootJumpHeight { get; set; } = 10;
     public int LootOwnership { get; set; }
     // Recover your own death corpse whole (default on), and travel back to it after a death
@@ -320,6 +362,8 @@ internal sealed class RynthAiSettings
     // Salvage with the 0x027D request sent straight to the server, no salvage panel on screen
     // (default on; used when the engine has API v81; an older RynthAi doesn't send it).
     public bool SalvageWithoutPanel { get; set; } = true;
+    // Take items only a Salvage rule wants when no UST is carried, and keep them (default off; a RynthAi that predates it ignores it).
+    public bool LootSalvageWithoutUst { get; set; }
     public int LootInterItemDelayMs { get; set; } = 50;
     public int LootContentSettleMs { get; set; } = 100;
     public int LootEmptyCorpseMs { get; set; } = 300;
@@ -603,7 +647,11 @@ internal sealed record SettingRow(
     Func<string>? Confirm = null,
     // Bool rows: greyed out, shown off and not clickable while this holds; DisabledTip says why.
     Func<RynthAiSettings, bool>? DisabledWhen = null,
-    string? DisabledTip = null)
+    string? DisabledTip = null,
+    // Section rows: where the section's settings are saved, a small tag on its header ("THIS PC",
+    // "PROFILE", "THIS CHARACTER", "MIXED"), and the tag's tooltip. SettingsSchema.WithScopes sets them.
+    string? Scope = null,
+    string? ScopeTip = null)
 {
     public bool IsDisabled(RynthAiSettings s) => DisabledWhen != null && DisabledWhen(s);
 
@@ -620,7 +668,7 @@ internal static class SettingsSchema
 {
     // Also drawn on the Nav panel (ImGui/Panels/NavFace.cs).
     public const string NavPointReachLabel = "Nav point reach (yd)";
-    private static readonly string[] DashboardLooks = { "Modern (compact)", "Classic (retail)" };
+    private static readonly string[] DashboardLooks = { "Modern (compact)", "Classic (tabbed)" };
     /// <summary>The Navigation row of RynthAi's Vaulted Dungeons master switch (<see cref="RynthAiSettings.EnableVaultedDungeons"/>).</summary>
     public const string VaultedDungeonsLabel = "Vaulted Dungeons";
     public const string NavPointReachTip =
@@ -669,6 +717,8 @@ internal static class SettingsSchema
     private static bool HasEnvironmentThrottle(RynthAiSettings s) => s.EnvironmentImpactLimit.HasValue;
     private static bool HasKite(RynthAiSettings s) => s.KitePullMeters.HasValue;
     private static bool HasWeaponSwaps(RynthAiSettings s) => s.WeaponSwapMinGainPct.HasValue;
+    // Combat > Debuffs With a Weapon: only with a RynthAi that sends Swap to a wand for debuffs (2026-11-29).
+    private static bool HasDebuffWand(RynthAiSettings s) => s.DebuffWithWandInMelee.HasValue;
     private static bool HasDfRotation(RynthAiSettings s) => s.DfHeightRotation.HasValue;
     // RynthAi's DirtyFightingHeights.OrderChoices, and the labels its Dirty Fighting window shows.
     // One or two heights too (R-20261120-014055-59be: "pick just 1 or 2 heights"); an older RynthAi
@@ -693,6 +743,7 @@ internal static class SettingsSchema
         return i < 0 ? 0 : i;
     }
     private static bool HasLootByName(RynthAiSettings s) => s.LootByNames != null;
+    private static bool HasLootChat(RynthAiSettings s) => s.ChatLootPickups.HasValue || s.ChatLootRule.HasValue || s.ChatStatus.HasValue;
 
     /// <summary>Settings > Looting's first row: the loot profile picker.</summary>
     public const string LootProfileLabel = "Loot Profile";
@@ -749,6 +800,7 @@ internal static class SettingsSchema
     // RynthAi OutdoorHuntPick: 0 = nearest monster, 1 = biggest pack, 2 = most XP.
     public static readonly string[] OutdoorHuntPicks = { "Nearest monster", "Biggest pack", "Most XP" };
     public static readonly string[] DeathRecallModes = { "Off", "Cast a recall spell", "Use a recall item" };
+    public static readonly string[] LeaveGameOnDeathModes = { "Off", "Log out", "Exit the game" };
 
     // The nav editor's recall spells. Filled with "Spell N (N)" and named from the client's spell
     // table as it loads: the combo reads this array every frame, and RecallSpellIndex refreshes it.
@@ -810,6 +862,17 @@ internal static class SettingsSchema
             (_, v) => { if (v) ImGuiBackend.ImGuiPanelHost.Open(title); else ImGuiBackend.ImGuiPanelHost.Close(title); },
             tip, when: _ => ImGuiBackend.ImGuiPanelHost.HasFace(title));
 
+    // One chat window's Minimal mode (ChatModel.SetMinimal; the gear menu's switch). The main chat's row shows
+    // while the chat is available; an extra window's while it is open or in Minimal mode.
+    private static SettingRow MinimalRow(string key, string label) =>
+        Bool("   " + label, _ => ChatModel.IsMinimal(key), (_, v) => ChatModel.SetMinimal(key, v),
+            (key == ChatMinimal.MainKey
+                ? "The main chat without its top (tabs, search, buttons, title bar and frame): only the lines and the input line.\n"
+                : $"{key} without its top (the tab button, search, buttons, title bar and frame): only the lines.\n") +
+            "Hold Ctrl to bring the top back while it's held. The same as the window's gear menu > Minimal mode.",
+            when: _ => ImGuiBackend.ImGuiPanelHost.HasFace(key)
+                       && (key == ChatMinimal.MainKey || ImGuiBackend.ImGuiPanelHost.IsOpen(key) || ChatModel.IsMinimal(key)));
+
     // Its size: how big it draws itself, 30% to 250% of normal, or with its text size (PanelDrawScale).
     private static SettingRow WindowSize(string label, string title) =>
         Combo("   " + label, PanelDrawScale.Names, _ => PanelDrawScale.ToIndex(PanelDrawScale.Get(title)),
@@ -869,7 +932,8 @@ internal static class SettingsSchema
     private static SettingRow Button(string label, string buttonText, Action click, string? tip = null) =>
         new(SettingKind.Button, label, tip, ButtonText: buttonText, Click: click);
 
-    // "Use AC's bags" (Interface > Hide The Game's Own, Inventory > AC's Own Bags): the same as /rc inv ac.
+    // "Use AC's bags" (Interface > Hide The Game's Own): the same as /rc inv ac. Its second copy, Inventory >
+    // AC's Own Bags, went 2026-12-04 (report R-20261201-172835-d875: one setting, one place).
     // A refusal goes to chat (the Settings window has no line for a button's answer).
     private const string UseAcBagsTip =
         "Close RynthCore's Inventory window and open the game's own inventory, as AC's backpack button or key does.\n" +
@@ -936,7 +1000,7 @@ internal static class SettingsSchema
 
     // The prots and banes RynthAi lets you untick (its BuffManager.ToggleProtections/ToggleBanes):
     // (buff base name, label). The names must match RynthAi's.
-    private static readonly (string Buff, string Label)[] ProtToggles =
+    internal static readonly (string Buff, string Label)[] ProtToggles =
     {
         ("Armor Self", "Armor"), ("Fire Protection Self", "Fire Protection"), ("Cold Protection Self", "Cold Protection"),
         ("Acid Protection Self", "Acid Protection"), ("Lightning Protection Self", "Lightning Protection"),
@@ -944,7 +1008,7 @@ internal static class SettingsSchema
         ("Bludgeoning Protection Self", "Bludgeoning Protection"),
     };
 
-    private static readonly (string Buff, string Label)[] BaneToggles =
+    internal static readonly (string Buff, string Label)[] BaneToggles =
     {
         ("Impenetrability", "Impenetrability"), ("Flame Bane", "Flame Bane"), ("Frost Bane", "Frost Bane"),
         ("Acid Bane", "Acid Bane"), ("Lightning Bane", "Lightning Bane"),
@@ -964,11 +1028,11 @@ internal static class SettingsSchema
         return rows;
     }
 
-    private static bool BuffOn(RynthAiSettings s, string buff)
+    internal static bool BuffOn(RynthAiSettings s, string buff)
         => s.DisabledBuffs == null || !s.DisabledBuffs.Exists(b => string.Equals(b, buff, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A new list each time (RynthAi replaces its list rather than editing it).</summary>
-    private static void SetBuffOn(RynthAiSettings s, string buff, bool on)
+    internal static void SetBuffOn(RynthAiSettings s, string buff, bool on)
     {
         var list = s.DisabledBuffs == null ? new System.Collections.Generic.List<string>() : new System.Collections.Generic.List<string>(s.DisabledBuffs);
         list.RemoveAll(b => string.Equals(b, buff, StringComparison.OrdinalIgnoreCase));
@@ -987,7 +1051,7 @@ internal static class SettingsSchema
         return list.ToArray();
     }
 
-    public static readonly SettingsTab[] Tabs =
+    public static readonly SettingsTab[] Tabs = WithScopes(new SettingsTab[]
     {
         // ── RynthCore · this PC: how Rynth looks and the game client (stored by the engine, mostly) ──
         new("Interface", new[]
@@ -996,7 +1060,7 @@ internal static class SettingsSchema
             // Stored with the dashboard's state (RynthAiDashboardState), not in the RynthAi profile.
             Combo("RynthAi Dashboard Look", DashboardLooks, _ => RynthAiDashboardState.Classic ? 1 : 0,
                 (_, v) => ImGuiBackend.Panels.RynthAiFace.SwitchLook(v == 1),
-                "Modern: the compact dashboard. Classic: a retail-style window with tabs (Main, Monsters, Gear, Buffs,\nRoute, Loot, Meta, Tuning), drawn with the game's own pictures. Also: the button on either look's title bar."),
+                "Modern: the compact dashboard. Classic: the classic wide bot window with a row of tabs (Options, Profiles,\nVitals, Monsters, Items, Consumables, Buffs, Route, Meta; Advanced Options adds Loot and Advanced).\nAlso: Classic look in the dashboard's menu, or the Modern button on the Classic tab row."),
             // The colour theme is stored by the engine (theme.txt, ImGuiBackend.RynthTheme), not in the RynthAi profile.
             // The picker's list changes while the game runs (saved schemes), so it is asked each draw.
             new SettingRow(SettingKind.Combo, "Theme",
@@ -1030,9 +1094,8 @@ internal static class SettingsSchema
                 "Off: every panel uses All Panels. On: set each panel's text size below.", gates: true),
             TextSize("RynthAi Dashboard", "RynthAi"),
             TextSize("Meta", "Meta"),
-            TextSize("Damage", "Damage"),
+            TextSize("Monsters", "Damage"),   // the Damage panel, shown as Monsters (the retired "Monsters" key had no face)
             TextSize("Settings", "Settings"),
-            TextSize("Monsters", "Monsters"),
             TextSize("Nav", "Nav"),
             TextSize("Items", "Items"),
             TextSize("Lua", "Lua"),
@@ -1054,6 +1117,17 @@ internal static class SettingsSchema
             Combo("Toolbar Icons Per Row", BarLayout.MaxPerRowNames, _ => BarLayout.MaxPerRowToIndex(ImGuiBackend.ImGuiBar.MaxPerRow),
                 (_, v) => ImGuiBackend.ImGuiBar.SetRowLayout(ImGuiBackend.ImGuiBar.Rows, BarLayout.IndexToMaxPerRow(v)),
                 "The most icons one row of the bar holds; more icons start another row. No limit: the rows share them evenly.\nAlso: right-click the bar's grip, or /rc ui baricons."),
+            Spacer(),
+            // Stored with the panel layout (panel_state.txt, ImGuiBackend.PanelSnap), not in the RynthAi profile.
+            Section("Windows"),
+            Bool("Snap Windows Together", _ => ImGuiBackend.PanelSnap.Enabled, (_, v) => ImGuiBackend.PanelSnap.SetEnabled(v),
+                "Drag a window near another window's edge, or the screen's, and it jumps to it. Let go touching another window\n" +
+                "(or the RynthCore toolbar) and the two move together from then on: drag the first one and the other comes with it.\n" +
+                "Drag a snapped window away to free it. Hold Alt while dragging to place a window without snapping.\n" +
+                "In-game windows only (not popped-out ones). Off frees every snapped window. Saved with this character's window layout."),
+            Button("Snapped Windows", "Unsnap All", () => ImGuiBackend.PanelSnap.UnsnapAll(),
+                "Frees every snapped window in this layout. The windows stay where they are.")
+                with { VisibleWhen = _ => ImGuiBackend.PanelSnap.Enabled && ImGuiBackend.PanelSnap.LinkCount > 0 },
             Spacer(),
             Section("Hide The Game's Own"),
             Bool("Hide retail radar", s => s.SuppressRetailRadar, (s, v) => s.SuppressRetailRadar = v,
@@ -1078,6 +1152,22 @@ internal static class SettingsSchema
                 "Hide the game's toolbar panel: the combat button, the panel buttons, the selection's health, examine, the backpack and the shortcut slots,\n" +
                 "and the number box where you type how many to buy from a vendor or split off a stack (RynthDefective's Selection window has its own).\n" +
                 "The shortcut keys keep working while it's hidden. Saved for this PC. Also: /rc ui retailtoolbar on|off."),
+            // Stored by the engine (RetailSpellbarHooks, retail_ui.txt beside the toolbar), not in the profile.
+            Bool("Hide retail spell bar", _ => Compatibility.RetailSpellbarHooks.HideRetailSpellbar,
+                (_, v) => Compatibility.RetailSpellbarHooks.HideRetailSpellbar = v,
+                "Hide the game's spell bar (its eight tabs of favourite spells and the cast button) whenever it shows, in magic mode.\n" +
+                "The melee and missile bar in the same window still shows. Casting, the game's spell keys and RynthAi's casting keep working.\n" +
+                "The Spell bar window below shows the same tabs and spells; click one to cast. Its pencil shows the game's bar again\n" +
+                "while you add, move or remove spells. Saved for this PC. Also: /rc ui retailspellbar on|off."),
+            // The Rynth loot window (2026-11-28), stored by the engine (LootWindowSettings, retail_ui.txt), not in the profile.
+            Bool("Rynth loot window", _ => Compatibility.LootWindowSettings.Enabled,
+                (_, v) => Compatibility.LootWindowSettings.Enabled = v,
+                ImGuiBackend.Panels.LootWindowFace.EnableTip),
+            Bool("Hide AC's loot window", _ => Compatibility.LootWindowSettings.HideRetail,
+                (_, v) => Compatibility.LootWindowSettings.HideRetail = v,
+                ImGuiBackend.Panels.LootWindowFace.HideTip,
+                disabledWhen: _ => !Compatibility.LootWindowSettings.Enabled,
+                disabledTip: "Turn on Rynth loot window (the line above) first: this only acts while that window shows."),
             // 2026-11-26: RynthCore's Inventory window never hides AC's; this is the way back to the game's own.
             Button("AC's own bags", "Use AC's bags", UseAcBagsClick, UseAcBagsTip),
             Spacer(),
@@ -1103,6 +1193,24 @@ internal static class SettingsSchema
                 when: _ => ImGuiBackend.Hud.HudFeed.VisionInstalled && ImGuiBackend.Hud.MonsterHudSettings.Loaded
                            && !ImGuiBackend.Hud.MonsterHudSettings.SelfPlate),
             Spacer(),
+            // The chat windows' Minimal mode (2026-11-28, UI/Data/ChatMinimal): stored with the chat's
+            // options (rynthchat_settings.json, every client on this PC), not in the profile. The same
+            // switch as each chat window's gear menu; an extra window's row shows while it is open or on.
+            Section("Chat Windows", when: _ => ImGuiBackend.ImGuiPanelHost.HasFace(ChatMinimal.MainKey)),
+            Bool("Minimal Mode: Every Chat Window", _ => ChatMinimal.AllOn(ChatModel.MinimalWindows),
+                (_, v) => ChatModel.SetMinimalAll(v),
+                "Every chat window (the main chat and Chat 2 to Chat 7) without its top: no tabs, search, buttons,\n" +
+                "title bar or frame, only the lines (and the main chat's input line). Hold Ctrl to bring the tops back\n" +
+                "while it's held, to switch tabs, move, resize, pop out or close a window. Saved for this PC.\nAlso: /rc chat minimal on|off.",
+                when: _ => ImGuiBackend.ImGuiPanelHost.HasFace(ChatMinimal.MainKey)),
+            MinimalRow(ChatMinimal.MainKey, "Minimal Mode: Main Chat"),
+            MinimalRow(ChatWindows.Key(2), "Minimal Mode: Chat 2"),
+            MinimalRow(ChatWindows.Key(3), "Minimal Mode: Chat 3"),
+            MinimalRow(ChatWindows.Key(4), "Minimal Mode: Chat 4"),
+            MinimalRow(ChatWindows.Key(5), "Minimal Mode: Chat 5"),
+            MinimalRow(ChatWindows.Key(6), "Minimal Mode: Chat 6"),
+            MinimalRow(ChatWindows.Key(7), "Minimal Mode: Chat 7"),
+            Spacer(when: _ => ImGuiBackend.ImGuiPanelHost.HasFace(ChatMinimal.MainKey)),
             Section("In The Retail Toolbar's Place"),
             // RynthDefective's windows in its place (plugin windows the engine hosts, API v90): shown or
             // not (the panel's open state, remembered with the layout) and their size (the window's own
@@ -1117,8 +1225,13 @@ internal static class SettingsSchema
                 "What you have selected, as the retail toolbar showed it: its name, how far and which way it is, a creature's health, and Use.\nAlso: /rdef selection."),
             WindowSize("Selection size", SelectionWindow),
             WindowShown("Day/Night timer", DayNightWindow,
-                "A small timer: day or night in Dereth now, and the real time until the next dawn or dusk (a Dereth day is 2 h 7 min).\nAlso: /rdef daynight."),
+                "A small timer: day or night in Dereth now, and the real time until the next dawn or dusk (a Dereth day is 2 h 7 min).\nAlso: /ra daynight (show, hide, clear, box)."),
             WindowSize("Day/Night timer size", DayNightWindow),
+            // RynthCore's own (ImGui/Panels/SpellBarFace): AC's spell favourites, click to cast.
+            WindowShown("Spell bar", ImGuiBackend.Panels.SpellBarFace.Title,
+                "Your spell bar's favourites in a small window: the same eight tabs and spells as the game's spell bar.\n" +
+                "Hover a spell for its name; click it to cast (on you, or on your target). Change the spells on the game's bar\n" +
+                "(with Hide retail spell bar on, its pencil shows it). Size: Ctrl+wheel over it. Also: /rc spellbar."),
             // RynthDefective's extra bars (2026-11-04): up to three more windows, "Shortcuts 2" ... "Shortcuts 4"
             // (its ExtraBar), each row shown only while the plugin hosts that bar (the character has it).
             WindowShown("Shortcut bar 2", ExtraShortcutsWindow(2), ExtraShortcutsTip(2)),
@@ -1144,6 +1257,10 @@ internal static class SettingsSchema
             ConfirmButton("Reset This Character's Layout", "Reset...", () => PanelLayout.ResetConfirmText(), () => PanelLayout.ResetFromSettings(),
                 "Put this character's panel layout back to the default for new characters: open panels move to the default's places.\nAsks first. Also: /rc layout reset confirm.")
                 with { VisibleWhen = _ => Plugins.EngineSettings.PanelLayoutPerCharacter && PanelLayout.CanResetFromSettings },
+            // Stored in engine.json for every client (EngineSettings); ImGuiPanelHost.StartPopOut reads it.
+            Bool("Pop-outs Return to Their Last Spot", _ => Plugins.EngineSettings.PopOutReturnsToLastSpot,
+                (_, v) => Plugins.EngineSettings.PopOutReturnsToLastSpot = v,
+                "On (default): a panel you dock and later pop out again opens where you last had it popped out.\nOff: it pops out right where it sits in the game window. Applies to all your clients."),
             // Pop-outs are their own windows on the desktop: lost behind another window or far from
             // the game window, this lines them up on it again (2026-11-24 report). /rc layout here.
             Button("Bring Windows Back", "Bring here", () => ImGuiBackend.ImGuiPopOuts.RequestGather(static (text, ok) =>
@@ -1170,6 +1287,13 @@ internal static class SettingsSchema
                     AcWindowChrome.RequestApply();
                 },
                 "On: save where the Asheron's Call window sits for each character and move it back there after you log in. The window's size always comes from the game's resolution, never from the saved spot: a window that isn't that size (a stretched picture) is put back to it. While this is on, the launcher's own memory of the window's spot (per account) stands aside.\nOff (default): the engine never moves the game window. A spot off every screen (a monitor that is gone) is pulled back onto one."),
+            // Stored in engine.json for every client (EngineSettings.FitGameViewToWindow, D3D9/GameViewFit).
+            Bool("Fit 3D View to Window", _ => Plugins.EngineSettings.FitGameViewToWindow,
+                (_, v) => Plugins.EngineSettings.FitGameViewToWindow = v,
+                "On (default): when a character logs in with the game's 3D view stuck smaller than the window\n" +
+                "(an 800x600 corner after another client went full screen), it is put back to the whole window.\n" +
+                "A layout you load yourself (@loadui) or a view that shrinks after it was full is left as it is.\n" +
+                "Off: the 3D view is never changed. Applies to all your clients."),
             Spacer(),
             Section("Performance"),
             Bool("Enable FPS Limit", s => s.EnableFPSLimit, (s, v) => s.EnableFPSLimit = v, gates: true),
@@ -1270,14 +1394,28 @@ internal static class SettingsSchema
             Bool("Peace Mode When Idle", s => s.PeaceModeWhenIdle, (s, v) => s.PeaceModeWhenIdle = v),
             Bool("Weapons Back After Heals", s => s.RearmAfterVitals == true, (s, v) => s.RearmAfterVitals = v,
                 "After a heal, restam or remana spell with nothing to fight, put the last fight's weapons\n(main hand and off hand) back on instead of waiting for the next monster."),
+            Bool("Keep Hunting After Death", s => s.KeepHuntingAfterDeath ?? false, (s, v) => s.KeepHuntingAfterDeath = v,
+                "After a death, if Outdoor Hunt was running, hunt again once you are back in the world\n" +
+                "(macro still on). Also: the Outdoor Hunt window, /ra hunt keepdeath on|off.",
+                when: s => s.KeepHuntingAfterDeath.HasValue),
             Spacer(),
             Section("Safety Stops"),
             Bool("Escape Acid and Lava", s => s.EscapeHazards, (s, v) => s.EscapeHazards = v,
                 "When acid or lava hurts you, stop everything (combat, buffs, healing, looting)\nand walk back out the way you came. The spot is remembered so the patrol avoids it.\nTurn off for a character that walks through acid on purpose."),
             Bool("Stop Macro On Death", s => s.StopMacroOnDeath, (s, v) => s.StopMacroOnDeath = v,
                 "Stop the macro when you die. Off by default: most metas run back on their own."),
+            Combo("Leave Game On Death", LeaveGameOnDeathModes, s => Math.Clamp(s.LeaveGameOnDeath ?? 0, 0, LeaveGameOnDeathModes.Length - 1), (s, v) => s.LeaveGameOnDeath = v,
+                "After a death while the macro runs, once you are back at the lifestone: stop the macro and\n" +
+                "log out, or close the game. For a character left running on its own. Off by default.")
+                with { VisibleWhen = s => s.LeaveGameOnDeath.HasValue },
             Bool("Stop Macro On No Components", s => s.StopMacroOnNoComponents, (s, v) => s.StopMacroOnNoComponents = v,
                 "Stop the macro after 3 \"missing components\" failures within a minute."),
+            Bool("Show No Components Warning", s => s.ShowNoComponentsWarning ?? true, (s, v) => s.ShowNoComponentsWarning = v,
+                "When the server refuses one of RynthAi's spells for missing components, show a small\n" +
+                "\"Out of components\" window at the top of the screen naming the spell. RynthAi passes that level\n" +
+                "over for 10 minutes (or until you pick up scarabs or tapers) and casts a lower one. On by default;\n" +
+                "the chat line stays either way.",
+                when: s => s.ShowNoComponentsWarning.HasValue),
             Bool("Recall When Low On Components", s => s.LowCompsRecall, (s, v) => s.LowCompsRecall = v,
                 "With the macro running: when your tapers (all kinds together) drop to Low Tapers At, or any one kind of\n" +
                 "scarab (not Diamond) drops to Low Scarabs At, stop the macro and recall to the lifestone, and say in chat\n" +
@@ -1318,6 +1456,32 @@ internal static class SettingsSchema
                 "as soon as you lead it, so every member can recruit, not just the leader. AC makes a new\n" +
                 "fellowship closed.\nOnly right after RynthAi creates it: one you made or closed by hand is left alone.",
                 when: s => s.AutoFellowMgmt == true && s.OpenFellowOnCreate.HasValue),
+            Spacer(HasLootChat),
+            Section("Chat Messages", HasLootChat),
+            Bool("Show Loot Pickups", s => s.ChatLootPickups ?? true, (s, v) => s.ChatLootPickups = v,
+                "\"Looted [Keep] Pyreal\": one line for each item the looter picks up.\n" +
+                "Off, it goes to the log instead. Metas still see it, so a meta that watches\n" +
+                "chat for \"Looted [Keep]\" keeps working.",
+                when: s => s.ChatLootPickups.HasValue),
+            Bool("Show Loot Rule", s => s.ChatLootRule ?? true, (s, v) => s.ChatLootRule = v,
+                "\"Pyreal: [Keep] Pyreal\": which loot rule an item matches, said when you select an item\n" +
+                "(when item info doesn't describe it) and for each item in a chest or bag you open.\n" +
+                "/ra lootcheck still answers when you type it.",
+                when: s => s.ChatLootRule.HasValue),
+            Bool("Show Loot Details", s => s.ChatLootDetails ?? true, (s, v) => s.ChatLootDetails = v,
+                "Why loot was or wasn't taken while botting: \"Loot rule: ...\" before each pickup,\n" +
+                "\"Nothing on <corpse> matches the loot profile\", Keep # and mana stone counts.\n" +
+                "On by default. Off: they go to the log only, and metas still see them. /ra loot why still answers.",
+                when: s => s.ChatLootDetails.HasValue),
+            Bool("Show Casting", s => s.ChatCasting ?? false, (s, v) => s.ChatCasting = v,
+                "\"Casting: <spell>\" for each buff and debuff, and \"recasting\" after a debuff fails.\n" +
+                "Off by default: the game already says \"You cast ...\". Metas still see them.",
+                when: s => s.ChatCasting.HasValue),
+            Bool("Show Progress Notes", s => s.ChatStatus ?? true, (s, v) => s.ChatStatus = v,
+                "An automatic rebuff done, the buff profile in use, a meta's route change, a target lock ending.\n" +
+                "Off, they go to the log. Metas still see them.",
+                when: s => s.ChatStatus.HasValue),
+            Note("Warnings, errors and replies to your commands always show.", when: s => s.ChatStatus.HasValue),
             Spacer(when: s => s.EnableVaultedDungeons.HasValue),
             Section("Server Features", when: s => s.EnableVaultedDungeons.HasValue),
             Bool(VaultedDungeonsLabel, s => s.EnableVaultedDungeons ?? false, (s, v) => s.EnableVaultedDungeons = v,
@@ -1410,7 +1574,7 @@ internal static class SettingsSchema
             Spacer(),
             Section("Variable Power (monster rules)", HasVariablePower),
             Int("Variable Min %", s => s.VariablePowerMin ?? 50, (s, v) => s.VariablePowerMin = v, 0, 100, 5,
-                "A monster rule's Power picks per monster (Damage panel, a monster's detail):\n" +
+                "A monster rule's Power picks per monster (Monsters panel, a monster's detail):\n" +
                 "Default (the settings above), High (100%), Reckless (80%, needs Recklessness trained),\n" +
                 "Variable (a new random power each attack, between these two), or Reckless + Variable\n" +
                 "(random, kept inside the Recklessness band 20-80%).",
@@ -1454,10 +1618,24 @@ internal static class SettingsSchema
                 "Attempts Before Blacklist (so a slow damage message doesn't blacklist a monster you are hurting). Default 1500."),
             Spacer(),
             Section("Weapon Swaps", HasWeaponSwaps),
+            Bool("Fast Weapon Swap", s => s.FastWeaponSwap ?? true, (s, v) => s.FastWeaponSwap = v,
+                "Switch weapons through peace mode, every step the moment the server allows:\n" +
+                "the wand is in hand about 0.2 s after the switch begins (4-7 s without),\n" +
+                "and the weapons go back as fast, also when a monster comes while the wand\n" +
+                "is out (swinging again in about 1 s). On by default. Peace mode costs your weapon's defense\n" +
+                "for about half a second; the slow way goes without a weapon for about 3 s.",
+                when: s => s.FastWeaponSwap.HasValue),
             Int("Weakness Swap Min Gain %", s => s.WeaponSwapMinGainPct ?? 20, (s, v) => s.WeaponSwapMinGainPct = v, 0, 200, 5,
                 "A swap picked for the monster's weakness (Auto) happens only when the new weapon does at least this much\n" +
                 "more damage than the one in hand. A weapon picked on the Damage tab, a slayer or a Monsters rule always\n" +
                 "swaps. 0 = always swap. Default 20.", when: HasWeaponSwaps),
+            Bool("Slayer Must Match Element", s => s.SlayerMatchesElement ?? false, (s, v) => s.SlayerMatchesElement = v,
+                "A slayer of the monster is used only when its element is the one wanted: the Monsters rule's Element,\n" +
+                "else the element the monster is weakest to that a listed weapon has. With no slayer of that element,\n" +
+                "the weapon of that element instead. A slayer of another element only when no weapon of that element\n" +
+                "exists. A slayer picked this way swaps in for a new target even past the swap limit.\n" +
+                "Off: a slayer of the monster is always used first, whatever its element. Off by default.",
+                when: s => s.SlayerMatchesElement.HasValue),
             Int("No Swap Under Target Health %", s => s.WeaponSwapMinHealthPct ?? 25, (s, v) => s.WeaponSwapMinHealthPct = v, 0, 100, 5,
                 "No new swap onto a target at or under this much health: it is finished with the weapon in hand.\n0 = off. Default 25.",
                 when: HasWeaponSwaps),
@@ -1477,6 +1655,19 @@ internal static class SettingsSchema
                 "  None - the off hand is never touched",
                 when: s => s.OffhandDefault != null),
             Spacer(HasWeaponSwaps),
+            Section("Debuffs With a Weapon", HasDebuffWand),
+            Bool("Swap to a wand for debuffs", s => s.DebuffWithWandInMelee ?? true, (s, v) => s.DebuffWithWandInMelee = v,
+                "With a melee weapon or a launcher in hand, a monster whose Monsters rule has debuffs (Imperil, vulns,\n" +
+                "Void ones) due: peace, the wand out, Magic, the debuffs, then the weapons back and the fight goes on.\n" +
+                "The wand is the buff wand (with 'Buff with the best melee-defense wand', the best melee-defense one).\n" +
+                "Each monster at most once a fight; a few seconds without weapon or shield each time. On by default.\n" +
+                "Off: no debuffs with a weapon in hand. /ra debuffwand [on|off]",
+                when: HasDebuffWand, gates: true),
+            Bool("   Not while a monster is hitting you", s => s.DebuffWandSkipWhenHit ?? true, (s, v) => s.DebuffWandSkipWhenHit = v,
+                "No wand detour while a monster is hitting you in melee (one within 6 m hit you in the last 4 s):\n" +
+                "the fight goes on with the weapon. On by default. /ra debuffwand hit [on|off]",
+                when: s => s.DebuffWandSkipWhenHit.HasValue && s.DebuffWithWandInMelee == true),
+            Spacer(HasDebuffWand),
             Section("Line Of Sight"),
             Bool("Enable Raycasting", s => s.EnableRaycasting, (s, v) => s.EnableRaycasting = v),
             Bool("Show Line of Sight", s => s.ShowLosLine ?? false, (s, v) => s.ShowLosLine = v,
@@ -1540,7 +1731,7 @@ internal static class SettingsSchema
             Int("Pull Distance (m)", s => s.KitePullMeters ?? 20, (s, v) => s.KitePullMeters = v, 3, 100, 1,
                 "When a monster rule's Kite is PullAway (or Default follows the DEFAULT row set to PullAway),\n" +
                 "tag the mob then run until it has been dragged this many metres from where it stood, then kill it.\n" +
-                "Set per mob on the Damage panel (Kite). Off for every monster until a rule asks for it.",
+                "Set per mob on the Monsters panel (Kite). Off for every monster until a rule asks for it.",
                 when: HasKite),
             Bool("Tag Before Fleeing", s => s.KiteTagFirst ?? true, (s, v) => s.KiteTagFirst = v,
                 "Land a hit before running so aggro sticks. Off = flee as soon as locked.",
@@ -1616,7 +1807,13 @@ internal static class SettingsSchema
             Section("Corpse Acquisition (Yards)"),
             Double("Corpse Max (yd)", s => s.CorpseApproachRangeMax, (s, v) => s.CorpseApproachRangeMax = v, 0.5, 50.0, 0.5, CorpseMaxTip),
             Double("Corpse Min (yd)", s => s.CorpseApproachRangeMin, (s, v) => s.CorpseApproachRangeMin = v, 0.5, 20.0, 0.5,
-                "How close to walk to a corpse before opening it, in yards (never more than Corpse Max)."),
+                "How close to walk to a corpse before opening it, in yards (never more than Corpse Max),\n" +
+                "with Walk to Corpse Min on. Off, the server walks you to it as a double-click does."),
+            Bool("Walk to Corpse Min before opening", s => s.WalkToCorpseMin ?? false, (s, v) => s.WalkToCorpseMin = v,
+                "Off: a corpse is opened from where you stand and the server walks you to it (as a double-click does).\n" +
+                "On: RynthAi runs you to within Corpse Min first, then opens it. For small characters the server's walk\n" +
+                "stops too far away. A walk that stops getting closer (a wall, a fence) leaves the corpse to the server's walk.",
+                when: s => s.WalkToCorpseMin.HasValue),
         }),
 
         new("Navigation", new[]
@@ -1732,6 +1929,14 @@ internal static class SettingsSchema
             Note("Outdoors only (in a dungeon the Dungeon Patrol hunts). Loading a route, stopping the macro or going\ninto a dungeon ends it. Needs RynthNav.",
                 when: s => s.OutdoorHuntRange.HasValue),
             Spacer(),
+            Section("Monster Locations", when: s => s.TrackMobLocations.HasValue),
+            Bool("Track Monster Locations", s => s.TrackMobLocations ?? false, (s, v) => s.TrackMobLocations = v,
+                "Remembers where each monster was first seen on this server (outdoors and in dungeons), in RynthAi's\n" +
+                "CreatureData folder, shared by your characters on the server. The World Map shows them under\n" +
+                "Show > Mobs, the Atlas lists them as Mob places, and /ra mobwhere <name> says where one was seen.\n" +
+                "Players, pets, NPCs, critters and props are left out. Default off.",
+                when: s => s.TrackMobLocations.HasValue),
+            Spacer(when: s => s.TrackMobLocations.HasValue),
             Section("Steering"),
             Float("Stop & Turn Angle", s => s.NavStopTurnAngle, (s, v) => s.NavStopTurnAngle = v, 1f, 90f, 1f,
                 "Stop forward motion and turn in place when heading error exceeds this."),
@@ -1772,17 +1977,32 @@ internal static class SettingsSchema
                 when: s => s.RebuffIdleMarginMinutes.HasValue && s.RebuffWhenIdle),
             Bool("Cast buffs even when an item gives them", s => s.CastBuffsOverItemBuffs, (s, v) => s.CastBuffsOverItemBuffs = v,
                 "Cast your own buff even when worn gear already gives that buff.\nFor servers with buff augments, where your own cast is stronger or lasts longer.\nOn by default: on retail it costs a few extra casts."),
+            Bool("Recast dispelled buffs in a fight", s => s.RecastDispelledInFight ?? true, (s, v) => s.RecastDispelledInFight = v,
+                "On: a buff a monster dispels is recast at once, fight or not.\nOff: it waits until no monster is within Monster Range (a melee character doesn't put its\n" +
+                "weapon away mid-fight for it). A buff at 'Rebuff With' still goes in the fight and takes the dispelled one along.\nOn by default.",
+                when: s => s.RecastDispelledInFight.HasValue),
             Bool("Skip buffs this character can't use", s => s.SkipUnusableBuffs ?? true, (s, v) => s.SkipUnusableBuffs = v,
                 "Leave out the weapon enchantments this character has no use for: Blood Drinker, Heart Seeker and Swift Killer\n" +
                 "with no melee or missile weapon (listed or in hand), Spirit Drinker and Hermetic Link with no wand, Defender with\n" +
                 "neither. Buffs Left Out lists what was left out. On by default. A mastery for an untrained skill is never cast.",
                 when: s => s.SkipUnusableBuffs.HasValue),
+            Bool("Use fellowship buffs in a fellowship", s => s.UseFellowshipBuffs ?? false, (s, v) => s.UseFellowshipBuffs = v,
+                "In a fellowship, a buff with a fellowship version casts that version instead (the Conclave attributes,\n" +
+                "the Clutch defenses, the Chants masteries, the Wards protections, the Winds, the Endless Well), so every\n" +
+                "member gets it. Same level rules as your own buffs, never a lower level than the self buff it replaces.\n" +
+                "Solo it never applies. Works for the built-in list and for buff profiles. Off by default.",
+                when: s => s.UseFellowshipBuffs.HasValue),
             ChatButton("Buffs Left Out", "List in chat", "/ra buff skipped",
                 "The buffs RynthAi leaves out because this character can't use them, listed in chat (/ra buff skipped)."),
             Int("Buff Spell Interval (ms)", s => s.SpellCastIntervalMs, (s, v) => s.SpellCastIntervalMs = v, 100, 1500, 50,
                 "Delay between BUFF / utility spell casts (not combat).\nLower = faster buff chains. 400ms is a good balance.\nBelow 200ms may cause fizzles or dropped casts on laggy servers."),
             Bool("Use Buff Items", s => s.UseBuffItems, (s, v) => s.UseBuffItems = v,
                 "Use Asheron's Benediction, Asheron's Lesser Benediction and Blackmoor's Favor\nfrom your pack whenever their buff isn't on you (they're never used up)."),
+            Bool("Buff with the best melee-defense wand", s => s.BuffWandPrefersDefense ?? false, (s, v) => s.BuffWandPrefersDefense = v,
+                "When buffing has to take a wand out, use the listed caster with the highest melee defense bonus\n" +
+                "(the defense you keep while buffing or debuffing with it), then the usual order. A caster already\n" +
+                "in hand is used as it is. Off: the first listed caster. /ra buffwanddefense [on|off]",
+                when: s => s.BuffWandPrefersDefense.HasValue),
             Spacer(),
             Section("Protections (untick to skip)"),
             BuffToggles(ProtToggles),
@@ -1882,9 +2102,6 @@ internal static class SettingsSchema
         // New 2026-11-11: what happens to items once they are in your packs (from Looting, Misc and Display).
         new("Inventory", new[]
         {
-            Section("AC's Own Bags"),
-            Button("AC's own bags", "Use AC's bags", UseAcBagsClick, UseAcBagsTip),
-            Spacer(),
             Section("Packs"),
             Bool("Enable Autostack", s => s.EnableAutostack, (s, v) => s.EnableAutostack = v),
             Bool("Enable Autocram", s => s.EnableAutocram, (s, v) => s.EnableAutocram = v,
@@ -1912,6 +2129,8 @@ internal static class SettingsSchema
                 "When salvaging an item, also add any under-full salvage bag of the same material to the salvage panel."),
             Bool("Salvage Without The Panel", s => s.SalvageWithoutPanel, (s, v) => s.SalvageWithoutPanel = v,
                 "Salvage (and combine bags) by sending the salvage request to the server directly:\nAC's salvage panel never opens. When a request changes nothing, that batch is tried once\nthrough the panel. Needs an engine with plugin API v82; otherwise the panel is used."),
+            Bool("Loot Salvage Without A UST", s => s.LootSalvageWithoutUst, (s, v) => s.LootSalvageWithoutUst = v,
+                "With no UST (salvaging tool) in your pack, still take items only a Salvage rule wants and keep them\nin the pack, for a character that salvages elsewhere. Off: they stay on the corpse."),
             Spacer(),
             Section("Salvage Timers (ms) - First / Fast"),
             Int("Open (First)", s => s.SalvageOpenDelayFirstMs, (s, v) => s.SalvageOpenDelayFirstMs = v, 0, 5000, 50),
@@ -1923,8 +2142,8 @@ internal static class SettingsSchema
             Int("Result (Fast)", s => s.SalvageResultDelayFastMs, (s, v) => s.SalvageResultDelayFastMs = v, 0, 2000, 25),
             Spacer(),
             Section("Giving And Trading"),
-            Int("Give Interval (ms)", s => s.GiveQueueIntervalMs, (s, v) => s.GiveQueueIntervalMs = v, 50, 2000, 50,
-                "Minimum delay between each item sent by /ra givea commands."),
+            Int("Give Interval (ms)", s => s.GiveQueueIntervalMs, (s, v) => s.GiveQueueIntervalMs = v, 0, 2000, 25,
+                "Smallest gap between two gives (/ub give, /ub ig, /ra give...). 0 = as fast as the server\ntakes them: each give goes as soon as the last one is answered."),
             Spacer(),
             Section("Item Info"),
             Bool("Describe Items When Selected", s => s.ItemInfoOnSelect, (s, v) => s.ItemInfoOnSelect = v,
@@ -1991,5 +2210,53 @@ internal static class SettingsSchema
                 "Which parts of the UI frame took the time over the last few seconds, and the slowest frame part by part\n" +
                 "(/rc uicost now)."),
         }, "Support"),
+    });
+
+    // ── Where each section is saved (2026-12-04, report R-20261201-172835-d875) ──────────────────────
+    // The player couldn't tell which settings follow the profile and which stay with the PC. Every
+    // section header carries a tag: the tab's own place (RynthCore's tabs and Diagnostics: this PC;
+    // RynthAi's: the profile), unless the section says otherwise below. Methods, not static fields:
+    // Tabs is built during static init, before fields declared after it.
+
+    private const string PcTip = "Saved for this PC: every character on it uses these.";
+    private const string ProfileTip =
+        "Saved in the RynthAi settings profile (the Profile picker): characters on the same profile share these.";
+    private const string CharacterTip = "Saved for this character only.";
+
+    private static SettingsTab[] WithScopes(SettingsTab[] tabs)
+    {
+        for (int t = 0; t < tabs.Length; t++)
+        {
+            SettingRow[] rows = tabs[t].Rows;
+            for (int i = 0; i < rows.Length; i++)
+                if (rows[i].Kind == SettingKind.Section && rows[i].Scope == null)
+                {
+                    var (scope, tip) = ScopeOf(tabs[t].Name, rows[i].Label);
+                    rows[i] = rows[i] with { Scope = scope, ScopeTip = tip };
+                }
+        }
+        return tabs;
+    }
+
+    private static (string Scope, string Tip) ScopeOf(string tab, string section) => (tab, section) switch
+    {
+        ("Interface", "RynthCore Toolbar") => ("MIXED",
+            "The toolbar's size is saved for this PC. Its rows and icons per row are saved with the window layout:\n" +
+            "for this character while Panel Layout Per Character is on, else for this PC."),
+        ("Interface", "Hide The Game's Own") => ("MIXED",
+            "Hide retail radar and Hide retail power bar are saved in the RynthAi profile; the rest for this PC."),
+        ("Interface", "Your Vitals") => ("MIXED",
+            "Show Target Stamina / Mana is saved in the RynthAi profile; the rest for this PC."),
+        ("Interface", "In The Retail Toolbar's Place") => ("MIXED",
+            "Which windows show is saved with the window layout (for this character while Panel Layout Per\n" +
+            "Character is on); their size for this PC."),
+        ("Game Client", "Performance") => ("MIXED",
+            "The FPS limit rows are saved in the RynthAi profile and the Video patch for this character;\n" +
+            "the frame cap and Background Identify for this PC."),
+        ("Game Client", "Server") => ("THIS CHARACTER", CharacterTip),
+        // RynthNav's own switches (sent as /rnav mesh commands), not RynthAi's profile: no tag.
+        ("Navigation", NavmeshView.SectionLabel) => ("", ""),
+        ("Interface" or "Game Client" or "Hotkeys" or "Diagnostics", _) => ("THIS PC", PcTip),
+        _ => ("PROFILE", ProfileTip),
     };
 }

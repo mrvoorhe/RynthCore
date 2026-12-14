@@ -78,6 +78,15 @@ internal sealed class ChatView
     private static uint FlashBg => RynthTheme.WithAlpha(RynthTheme.AccentFill, 0xE0);
     private const float StickThreshold = 24f;
 
+    // "N newer" (2026-12-01: "a button that takes it directly to the bottom. Annoying to scroll
+    // all the way down through thousands of lines"): bottom-right of the list while it is
+    // scrolled up. A click goes to the newest line and follows it again (as scrolling back to
+    // the bottom does). Its rect this frame, so a click on it neither starts a selection nor
+    // opens the line menu; the jump itself lands in the next frame's Begin.
+    private bool _jumpPending;
+    private int _jumpLabelFor = -1;
+    private string _jumpLabel = "";
+
     // ── Tabs on screen in any view (AC thread) ──────────────────────────────
 
     /// <summary>The tab each shown chat view shows, by its owner's key.</summary>
@@ -525,7 +534,16 @@ internal sealed class ChatView
             && ImGuiNET.ImGui.IsMouseHoveringRect(listPos, listPos + size, false);
         ImGuiNET.ImGui.SetNextWindowContentSize(new Vector2(0f, total));
         bool compensated = false;
-        if (Following)
+        if (_jumpPending)
+        {
+            // The jump button: the bottom, in this frame's Begin, and follow again.
+            _jumpPending = false;
+            _stick = true;
+            _droppedAbove = 0f;
+            _scrollCarry = 0f;
+            ImGuiNET.ImGui.SetNextWindowScroll(new Vector2(-1f, total));
+        }
+        else if (Following)
         {
             _droppedAbove = 0f;
             _scrollCarry = 0f;
@@ -580,8 +598,32 @@ internal sealed class ChatView
         Vector2 basePos = ImGuiNET.ImGui.GetCursorScreenPos();
         float viewH = ImGuiNET.ImGui.GetWindowHeight();
         var dl = ImGuiNET.ImGui.GetWindowDrawList();
+
+        // The jump button's place and hover, before the lines' own mouse handling.
+        bool showJump = n > 0 && maxY > 0f && scrollY < maxY - StickThreshold && !_selDragging;
+        Vector2 jumpMin = default, jumpMax = default, jumpText = default;
+        bool overJump = false;
+        if (showJump)
+        {
+            int below = n - 1 - FirstAtOrBelow(scrollY + viewH - 1, n);   // whole lines under the view
+            if (below != _jumpLabelFor)
+            {
+                _jumpLabelFor = below;
+                _jumpLabel = below > 0 ? $"{below:N0} newer" : "Newest";
+            }
+            ImGuiNET.ImGui.PushFont(ImGuiFonts.Get(UiFont.Ui9));
+            Vector2 ts = ImGuiNET.ImGui.CalcTextSize(_jumpLabel);
+            ImGuiNET.ImGui.PopFont();
+            Vector2 wp = ImGuiNET.ImGui.GetWindowPos();
+            jumpMax = new Vector2(wp.X + wrapW + 2, wp.Y + viewH - 4);
+            jumpMin = jumpMax - new Vector2(ts.X + 26, ts.Y + 6);
+            jumpText = jumpMin + new Vector2(8, 3);
+            overJump = ImGuiNET.ImGui.IsWindowHovered() && ImGuiNET.ImGui.IsMouseHoveringRect(jumpMin, jumpMax, false);
+        }
+
         int first = FirstAtOrBelow(scrollY, n);
         OrderedSelection(out int lo, out int loChar, out int hi, out int hiChar);
+        long nowMs = Environment.TickCount64;
         for (int i = first; i < n && _tops[i] < scrollY + viewH; i++)
         {
             Vector2 p = basePos + new Vector2(0, _tops[i]);
@@ -593,14 +635,17 @@ internal sealed class ChatView
                 dl.AddRectFilled(p, p + new Vector2(wrapW + 6, _h[i]), RynthTheme.Argb(ChatColorModes.BandArgb(band)));
             if (route.Mention)
                 dl.AddRectFilled(p, p + new Vector2(wrapW + 6, _h[i]), MentionBg);
+            // A line that just came again (ChatRepeats, its "×N" count): a short fading flash.
+            if (line.Repeat > 1 && ChatRepeats.FlashStrength(nowMs - line.ArrivedMs) is var flash and > 0f)
+                dl.AddRectFilled(p, p + new Vector2(wrapW + 6, _h[i]), RynthTheme.Argb(ChatRepeats.FlashArgb(flash)));
             if (lo >= 0 && i >= lo && i <= hi)
-                DrawSelection(dl, font, i, p, tsW, textW, wrapW, i == lo ? loChar : 0, i == hi ? hiChar : line.Text.Length);
+                DrawSelection(dl, font, i, p, tsW, textW, wrapW, i == lo ? loChar : 0, i == hi ? hiChar : Shown(line).Length);
             uint col = RynthTheme.Argb(ChatModel.LineArgb(line));
             if (showTs) dl.AddText(font, font.FontSize, p + new Vector2(3, 0), TsColor, line.Timestamp);
             Vector2 tp = p + new Vector2(3 + tsW, 0);
             SpanLayout? lay = _lay[i];
             if (lay == null)
-                dl.AddText(font, font.FontSize, tp, col, line.Text, textW);
+                dl.AddText(font, font.FontSize, tp, col, Shown(line), textW);
             else
                 foreach (Seg seg in lay.Segs)
                 {
@@ -613,9 +658,12 @@ internal sealed class ChatView
                 }
         }
         ImGuiNET.ImGui.Dummy(new Vector2(wrapW, Math.Max(1, total)));
-        HoverLink(basePos, tsW, n, out ChatCoord? hoveredLink);
-        HandleSelection(font, basePos, tsW, textW, wrapW, scrollY, viewH, n, hoveredLink);
-        HandleLineMenu(basePos, wrapW, n);
+        if (!overJump)   // over the jump button: the click is the button's
+        {
+            HoverLink(basePos, tsW, n, out ChatCoord? hoveredLink);
+            HandleSelection(font, basePos, tsW, textW, wrapW, scrollY, viewH, n, hoveredLink);
+            HandleLineMenu(basePos, wrapW, n);
+        }
 
         _lastScrollY = scrollY;
 
@@ -634,6 +682,22 @@ internal sealed class ChatView
                 dl.AddRectFilled(fp, fp + ts + new Vector2(12, 4), FlashBg, 3);
                 dl.AddText(fp + new Vector2(6, 2), Text, _flash);
                 ImGuiNET.ImGui.PopFont();
+            }
+        }
+
+        if (showJump)
+        {
+            // Over the lines (drawn after them): a filled pill, the count, a down arrow.
+            dl.AddRectFilled(jumpMin, jumpMax, overJump ? RynthTheme.AccentFill : FlashBg, 4);
+            ImGuiNET.ImGui.PushFont(ImGuiFonts.Get(UiFont.Ui9));
+            dl.AddText(jumpText, Text, _jumpLabel);
+            ImGuiNET.ImGui.PopFont();
+            float ax = jumpMax.X - 12, ay = (jumpMin.Y + jumpMax.Y) * 0.5f;
+            dl.AddTriangleFilled(new Vector2(ax - 4, ay - 2), new Vector2(ax + 4, ay - 2), new Vector2(ax, ay + 3), Text);
+            if (overJump)
+            {
+                ImGuiNET.ImGui.SetTooltip("Jump to the newest line");
+                if (ImGuiNET.ImGui.IsMouseClicked(ImGuiMouseButton.Left)) _jumpPending = true;
             }
         }
 
@@ -700,31 +764,42 @@ internal sealed class ChatView
         UpdateTops();
     }
 
+    /// <summary>
+    /// The text shown for a line: as AC printed it, or its compact form with "Compact combat lines"
+    /// on (ChatDisplay). Drawing, measuring, selecting and copying a selection use it; the rules,
+    /// the line menu's rule patterns and "Copy line" keep the game's text.
+    /// </summary>
+    private static string Shown(ChatLine line) => ChatDisplay.Text(line, ChatModel.CompactCombat);
+
     private void MeasureLine(ImFontPtr font, int i, float textW)
     {
         ChatLine line = _vis[i];
-        // The rules' match colours over the plugin's own colour runs (per-part item info).
-        ChatSpan[]? spans = ChatOwnColors.EffectiveSpans(line.OwnSpans, line.Route.Spans, line.Route.LineArgb != null);
+        string text = Shown(line);
+        // The rules' match colours over the plugin's own colour runs (per-part item info). A compact
+        // combat line has its own colours (by element): the rules' run offsets are into the game's text.
+        // A folded repeat's "×N" gets its own colour after either.
+        ChatSpan[]? spans = ChatDisplay.Spans(line, ChatModel.CompactCombat,
+            ChatOwnColors.EffectiveSpans(line.OwnSpans, line.Route.Spans, line.Route.LineArgb != null));
         // Map coordinates ("82.3N, 34.2E") become links. Found here, when the line is measured,
         // never per frame; a line without any keeps the plain (or highlighted) path.
-        List<ChatCoord> coords = ChatCoords.MayHaveCoords(line.Text) ? ChatCoords.Find(line.Text) : NoCoords;
+        List<ChatCoord> coords = ChatCoords.MayHaveCoords(text) ? ChatCoords.Find(text) : NoCoords;
         if (coords.Count > 0)
         {
             ChatSpan[] withLinks = ChatCoords.LinkSpans(spans, coords, LinkCol);
-            SpanLayout lay = LayoutSpans(font, line.Text, withLinks, textW, coords);
+            SpanLayout lay = LayoutSpans(font, text, withLinks, textW, coords);
             _lay[i] = lay;
             _h[i] = lay.Height;
         }
         else if (spans != null)
         {
-            SpanLayout lay = LayoutSpans(font, line.Text, spans, textW);
+            SpanLayout lay = LayoutSpans(font, text, spans, textW);
             _lay[i] = lay;
             _h[i] = lay.Height;
         }
         else
         {
             _lay[i] = null;
-            _h[i] = ImGuiNET.ImGui.CalcTextSize(line.Text, false, textW).Y;
+            _h[i] = ImGuiNET.ImGui.CalcTextSize(text, false, textW).Y;
         }
     }
 
@@ -987,7 +1062,8 @@ internal sealed class ChatView
         {
             ChatLine line = _vis[i];
             if (i > lo) sb.Append("\r\n");
-            sb.Append(ChatTextSelection.Part(line.Text, ts ? line.Timestamp : null, i == lo ? loChar : 0, i == hi ? hiChar : line.Text.Length));
+            string text = Shown(line);
+            sb.Append(ChatTextSelection.Part(text, ts ? line.Timestamp : null, i == lo ? loChar : 0, i == hi ? hiChar : text.Length));
             lines++;
         }
         return sb.ToString();
@@ -1021,6 +1097,7 @@ internal sealed class ChatView
     private sealed class LineRows
     {
         public ChatLine? Line;
+        public string? Text;
         public float TextW, Font;
         public SpanLayout? Lay;
         public readonly List<int> Starts = new(4), Ends = new(4);
@@ -1041,20 +1118,21 @@ internal sealed class ChatView
         ChatLine line = _vis[i];
         SpanLayout? lay = _lay[i];
         float size = font.FontSize;
+        string text = Shown(line);
         LineRows? slot = null;
         foreach (LineRows c in _rowCache)
-            if (ReferenceEquals(c.Line, line) && c.TextW == textW && c.Font == size && ReferenceEquals(c.Lay, lay)) { slot = c; break; }
+            if (ReferenceEquals(c.Line, line) && ReferenceEquals(c.Text, text) && c.TextW == textW && c.Font == size && ReferenceEquals(c.Lay, lay)) { slot = c; break; }
         if (slot == null)
         {
             slot = _rowCache[0];
             foreach (LineRows c in _rowCache) if (c.Used < slot.Used) slot = c;
-            slot.Line = line; slot.TextW = textW; slot.Font = size; slot.Lay = lay;
+            slot.Line = line; slot.Text = text; slot.TextW = textW; slot.Font = size; slot.Lay = lay;
             slot.Starts.Clear(); slot.Ends.Clear();
             if (lay != null)
                 for (int r = 0; r < lay.RowStarts.Length; r++) { slot.Starts.Add(lay.RowStarts[r]); slot.Ends.Add(lay.RowEnds[r]); }
             else
-                WrapRows(font, line.Text, textW, slot.Starts, slot.Ends);
-            if (slot.Starts.Count == 0) { slot.Starts.Add(0); slot.Ends.Add(line.Text.Length); }
+                WrapRows(font, text, textW, slot.Starts, slot.Ends);
+            if (slot.Starts.Count == 0) { slot.Starts.Add(0); slot.Ends.Add(text.Length); }
         }
         slot.Used = ++_rowUse;
         return slot;
@@ -1142,11 +1220,11 @@ internal sealed class ChatView
     {
         float contentY = mouse.Y - basePos.Y;
         if (contentY < 0) return (0, 0);
-        if (contentY >= _tops[n]) return (n - 1, _vis[n - 1].Text.Length);
+        if (contentY >= _tops[n]) return (n - 1, Shown(_vis[n - 1]).Length);
         int i = FirstAtOrBelow(contentY, n);
         LineRows rows = RowsOf(font, i, textW);
         int r = Math.Clamp((int)((contentY - _tops[i]) / font.FontSize), 0, rows.Starts.Count - 1);
-        string text = _vis[i].Text;
+        string text = Shown(_vis[i]);
         _advFont = font;
         _advText = text;
         _advance ??= AdvanceAt;
@@ -1157,7 +1235,8 @@ internal sealed class ChatView
     private void DrawSelection(ImDrawListPtr dl, ImFontPtr font, int i, Vector2 p, float tsW, float textW, float wrapW, int from, int to)
     {
         ChatLine line = _vis[i];
-        if (from <= 0 && to >= line.Text.Length)
+        string text = Shown(line);
+        if (from <= 0 && to >= text.Length)
         {
             dl.AddRectFilled(p, p + new Vector2(wrapW + 6, _h[i]), SelBg);
             return;
@@ -1172,8 +1251,8 @@ internal sealed class ChatView
             int a = Math.Max(from, rs), b = Math.Min(to, re);
             if (b <= a) continue;
             // From the line's start, the timestamp is copied too: the band covers it.
-            float x0 = a == 0 ? p.X - tp.X : XOf(font, line.Text, rs, a);
-            float x1 = XOf(font, line.Text, rs, b);
+            float x0 = a == 0 ? p.X - tp.X : XOf(font, text, rs, a);
+            float x1 = XOf(font, text, rs, b);
             dl.AddRectFilled(tp + new Vector2(x0, r * rowH), tp + new Vector2(x1, (r + 1) * rowH), SelBg);
         }
     }

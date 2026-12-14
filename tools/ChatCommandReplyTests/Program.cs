@@ -81,6 +81,8 @@ internal static class Program
         ("progression", "progression", "progression now"),
         ("progression", "progress", "progress now"),
         ("spells", "spells show", "spells frob"),
+        ("spellbar", "spellbar", "spellbar frob"),
+        ("spellbar", "spellbar status", "spellbar cast 1"),
         ("diagnostics", "diagnostics", "diagnostics now"),
         ("diagnostics", "serverpick", "serverpick now"),
         ("shortcuts", "shortcuts use 5", "shortcuts use five"),
@@ -172,6 +174,8 @@ internal static class Program
         ("uicost", "uicost 80", "uicost frob", "UiCost.HandleCommand: its usage"),
         ("chatwindow", "chatwindow open Combat", "chatwindow frob", "ChatWindows.Parse: unknown verb + usage"),
         ("chatwindow", "chatwin close all", "chatwin close 9", "ChatWindows.Parse: no such window + usage"),
+        ("chat", "chat minimal on", "chat frob", "ChatMinimal.Parse: unknown verb + usage"),
+        ("chat", "chat minimal off 3", "chat minimal on 9", "ChatMinimal.Parse: no such window + usage"),
         ("netmsg", "netmsg log on", "netmsg frob", "ServerMessageStream.HandleCommand: its usage"),
         ("hotkeys", "hotkeys", "hotkeys frob", "HotkeyCommandParser: unknown verb + usage"),
         ("settings", "settings Hotkeys", "settings frob", "SettingsCommand: no tab called 'frob' (tabs: ...)"),
@@ -286,7 +290,7 @@ internal static class Program
         Check(ChatCommandReplies.OracleSkillsTab("skills") == 0 && ChatCommandReplies.OracleSkillsTab("attributes") == 1
               && ChatCommandReplies.OracleSkillsTab("progression") == 2 && ChatCommandReplies.OracleSkillsTab("none") == -1
               && ChatCommandReplies.OracleSkillsTab("frob") == ChatCommandReplies.InvalidTab, "oracle-skills tabs");
-        Check(ChatCommandReplies.ClassicTab("LOOT") == 5 && ChatCommandReplies.ClassicTab("frob") == -1, "the Classic tabs by name");
+        Check(ChatCommandReplies.ClassicTab("LOOT") == 9 && ChatCommandReplies.ClassicTab("Options") == 0 && ChatCommandReplies.ClassicTab("frob") == -1, "the Classic tabs by name");
         Check(ChatCommandReplies.TryPanelId("0x1F", out uint id) && id == 0x1F && ChatCommandReplies.TryPanelId("12", out id) && id == 12
               && !ChatCommandReplies.TryPanelId("twelve", out _), "AC panel ids: decimal or 0x hex");
     }

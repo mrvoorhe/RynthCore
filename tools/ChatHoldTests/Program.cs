@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using RynthCore.Engine.Compatibility;
+using RynthCore.Engine.Plugins;
 
 namespace ChatHoldTests;
 
@@ -27,6 +28,7 @@ internal static class Program
         PluginsAteItRule();
         MetaManagerPollShape();
         TwoThreads();
+        RynthChatHearsLast();
 
         Console.WriteLine();
         Console.WriteLine($"{_checks - _failed}/{_checks} checks passed.");
@@ -257,6 +259,56 @@ internal static class Program
     {
         _case = name;
         Console.WriteLine($"-- {name}");
+    }
+
+    // ── dispatch order: RynthChat after every plugin that may eat (ChatDispatchOrder.cs) ──
+
+    private static void RynthChatHearsLast()
+    {
+        Case("order: RynthChat hears a line after the plugins that eat it (R-20261213-161613-6015)");
+        Check(ChatDispatchOrder.ShowsChat("RynthChat", "RynthCore.Plugin.RynthChat.dll"), "RynthChat by name and file");
+        Check(ChatDispatchOrder.ShowsChat("RynthCore.Plugin.RynthChat.dll", "RynthCore.Plugin.RynthChat.dll"), "RynthChat before its name is read (display name = file name)");
+        Check(ChatDispatchOrder.ShowsChat(null, "rynthcore.plugin.rynthchat.dll"), "RynthChat by file, any case");
+        Check(!ChatDispatchOrder.ShowsChat("RynthConquest", "RynthCore.Plugin.RynthConquest.dll"), "RynthConquest is not the chat window");
+        Check(!ChatDispatchOrder.ShowsChat("RynthAi", "RynthCore.Plugin.RynthAi.dll"), "RynthAi is not the chat window");
+        Check(!ChatDispatchOrder.ShowsChat(null, null), "no name, no file");
+
+        // The live engine.json order: RynthChat 2nd, the server plugins far behind it.
+        string[] order =
+        {
+            "RynthAi", "RynthChat", "RynthVision", "RynthTracker", "RynthNav", "RynthJuice", "RynthLua",
+            "RynthRemote", "RynthNet", "RynthInventory", "RynthOracle", "RynthQuest", "RynthSort", "RynthILT",
+            "RynthConquest", "RynthDefective", "RynthThreads", "RynthDreamWeave",
+        };
+        string[] lines = { "[BANK] Your balances:", "[BANK] Luminance: 8,904,758", "You hit the Drudge for 42 points!" };
+
+        List<string> Shown(bool twoPasses)
+        {
+            var shown = new List<string>();
+            var heard = new List<string>();
+            foreach (string line in lines)
+            {
+                int eat = 0;
+                int passes = twoPasses ? ChatDispatchOrder.Passes : 1;
+                for (int pass = 0; pass < passes; pass++)
+                for (int i = 0; i < order.Length; i++)
+                {
+                    string name = order[i];
+                    if (twoPasses && ChatDispatchOrder.PassOf(name, $"RynthCore.Plugin.{name}.dll") != pass) continue;
+                    heard.Add(name);
+                    // RynthConquest eats the reply to its own every-minute /b; RynthChat keeps what nobody ate.
+                    if (name == "RynthConquest" && line.StartsWith("[BANK]", StringComparison.Ordinal)) eat = 1;
+                    if (name == "RynthChat" && eat == 0) shown.Add(line);
+                }
+            }
+            Check(heard.Count == lines.Length * order.Length, $"every plugin hears every line once ({(twoPasses ? "fixed" : "old")} order)");
+            return shown;
+        }
+
+        List<string> before = Shown(twoPasses: false);
+        Check(before.Count == 3, "the old load order showed the eaten [BANK] lines in RynthChat (the bug)");
+        List<string> after = Shown(twoPasses: true);
+        Check(after.Count == 1 && after[0].StartsWith("You hit", StringComparison.Ordinal), "the eaten [BANK] lines stay out of RynthChat; the rest shows");
     }
 
     private static void Check(bool ok, string what)

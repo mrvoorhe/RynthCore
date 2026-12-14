@@ -1,6 +1,6 @@
 // ============================================================================
 //  RynthCore.Engine - ImGui/Panels/DamageDetailFace.cs
-//  "Monster Detail": everything the Damage panel knows about one monster,
+//  "Monster Detail": everything the Monsters panel knows about one monster,
 //  opened by clicking its name there. The Damage panel keeps only what you
 //  set and sort by; the numbers behind it live here:
 //    header      HP (and where it came from), seconds per kill, hit rate
@@ -141,7 +141,7 @@ internal sealed class DamageDetailFace : IImGuiPanel
                 SafeImGui.TextColored(Vec(tier.View == tier.Current ? Teal : Gold),
                     tier.View <= 0 ? "· Tier 0 (unscaled)" : "· Tier " + tier.View.ToString(CultureInfo.InvariantCulture));
                 ImGuiNET.ImGui.SetItemTooltip("HP, casts to kill, seconds per kill, hits and damage taken are this difficulty tier's.\n" +
-                                              "Damage per cast and weaknesses are the same at every tier. Change it on the Damage panel.");
+                                              "Damage per cast and weaknesses are the same at every tier. Change it on the Monsters panel.");
             }
             string hp = d.Hp > 0 ? $"HP {d.Hp:N0} ({d.HpSrc})" : "HP unknown";
             string sec = d.SecKill > 0 ? $"{d.SecKill:0.0} s per kill" : "no timed kills yet";
@@ -155,7 +155,7 @@ internal sealed class DamageDetailFace : IImGuiPanel
             Vector2 bp = ImGuiNET.ImGui.GetCursorScreenPos();
             if (FaceKit.Button("##remove", RemoveLabel, bp, new Vector2(bw, ImGuiNET.ImGui.GetFrameHeight()), White, DeleteBg, border: DeleteBorder))
                 _confirmRemove = true;
-            ImGuiNET.ImGui.SetItemTooltip("Take this monster off the Damage panel: its learned numbers and your settings for it. It comes back if you meet it again.");
+            ImGuiNET.ImGui.SetItemTooltip("Take this monster off the Monsters panel: its learned numbers and your settings for it. It comes back if you meet it again.");
             if (_confirmRemove)
             {
                 SafeImGui.TextColored(Vec(Gold), "Remove " + name + " and everything learned about it?");
@@ -397,7 +397,8 @@ internal sealed class DamageDetailFace : IImGuiPanel
             }
             else _prioSeen = int.MinValue;   // not a number: show the saved value again
         }
-        ImGuiNET.ImGui.SetItemTooltip("Target priority: while a higher-priority monster is in range it is attacked first, always (1 = normal). Enter to save.");
+        ImGuiNET.ImGui.SetItemTooltip("Target priority: while a higher-priority monster is in range it is attacked first, always (1 = normal).\n" +
+            "0 = never attacked or tracked, even when it attacks you. Enter to save.");
 
         // Damage type and Extra vuln
         ImGuiNET.ImGui.SameLine(0, 14);
@@ -436,9 +437,9 @@ internal sealed class DamageDetailFace : IImGuiPanel
             Combo("Prefer", "##prefer", DamageCommands.PreferredDamages, string.IsNullOrEmpty(view.PreferredDamage) ? "Auto" : view.PreferredDamage,
                 pick => DamageCommands.EditRule(name, r => r.PreferredDamage = pick),
                 "The kind of damage to fight this monster with, for a character who uses more than one kind.\n" +
-                "Auto = the Prefer chip's choice in the Damage panel's top bar.\n" +
+                "Auto = the Prefer chip's choice in the Monsters panel's top bar.\n" +
                 "Melee / Missile / War Magic / Void Magic = only weapons of that kind are wielded; with none\n" +
-                "listed it falls back to Auto. A weapon you set for the monster in the Damage panel still wins.");
+                "listed it falls back to Auto. A weapon you set for the monster in the Monsters panel still wins.");
 
         // Match expression (Default never matches by name, so it has none)
         if (!isDefault)
@@ -460,8 +461,10 @@ internal sealed class DamageDetailFace : IImGuiPanel
                 string typed = Utf8(_exprBuf).Trim();
                 if (typed != expr) DamageCommands.EditRule(name, r => r.MatchExpression = typed);
             }
-            ImGuiNET.ImGui.SetItemTooltip("Only when this is true as well (empty = by name only). Enter to save.\n" +
-                "Variables: name, range, typeid, maxhp, metastate, true, false\nExamples: range>5, maxhp>1000");
+            ImGuiNET.ImGui.SetItemTooltip("Only when this is true as well (empty = by name only). It narrows which monsters the rule covers;\n" +
+                "it never stops attacks by itself (Priority 0 does). Enter to save.\n" +
+                "Variables: name, range, typeid, maxhp, metastate, true, false\n" +
+                "Examples: range>5, maxhp>1000, name==\"Olthoi Larvae\" (quote a name with spaces)");
         }
 
         ToggleRow("Shapes", DamageCommands.ShapeDefs, view, name);
@@ -534,7 +537,7 @@ internal sealed class DamageDetailFace : IImGuiPanel
 
     private const string RemoveLabel = PhosphorIcons.Trash + " Remove monster";
     private const string DeleteRuleLabel = PhosphorIcons.Trash + " Delete rule";
-    private const string DebuffsHint = "Debuffs are set with the " + PhosphorIcons.CaretDown + " in the Damage panel's Debuffs column.";
+    private const string DebuffsHint = "Debuffs are set with the " + PhosphorIcons.CaretDown + " in the Monsters panel's Debuffs column.";
 
     private static void ToggleRow(string label, (string Field, string Label, string Tip)[] defs, Rule view, string name)
     {

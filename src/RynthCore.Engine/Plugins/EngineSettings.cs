@@ -32,6 +32,9 @@ internal static class EngineSettings
     private static bool _enableHangMinidump = true;
     private static bool _preventIdleLogoff = true;
     private static bool _closeOnServerDisconnect = true;
+    // "FitGameViewToWindow": AC's 3D view put back to the full frame when a saved layout keeps it
+    // smaller (D3D9/GameViewFit; default on; Settings > Game Client).
+    private static bool _fitGameViewToWindow = true;
     private static string _loggingLevel = "Info";
     private static DecalBridgeMode _decalBridgeMode = DecalBridgeMode.Auto;
     private static bool _decalInGameImGui = true;
@@ -47,6 +50,8 @@ internal static class EngineSettings
     private static bool _rememberWindowLayout = true;
     // Settings > Interface: each character keeps its own panel layout (default on; off = the one shared layout).
     private static bool _panelLayoutPerCharacter = true;
+    // Settings > Interface: a pop-out after a dock opens at its last pop-out spot (default on).
+    private static bool _popOutReturnsToLastSpot = true;
     // Settings > Game Client: save and restore the AC window's own position and size (default off, opt-in).
     private static bool _rememberAcWindowPosition;
     // "LoadAllServerPlugins": hand-set only, written back only when true (PluginManifestGate).
@@ -305,6 +310,27 @@ internal static class EngineSettings
         }
     }
 
+    /// <summary>"FitGameViewToWindow" in engine.json (default true, 2026-12-04): when a character's
+    /// saved screen layout keeps AC's 3D view smaller than the game window (the 800x600 corner after
+    /// another client went exclusive full screen), D3D9/GameViewFit loads a one-line layout at the
+    /// window's size with AC's own @loadui. Off (Settings > Game Client > Fit 3D View to Window,
+    /// since 2026-12-11) leaves AC's view alone.</summary>
+    public static bool FitGameViewToWindow
+    {
+        get
+        {
+            EnsureLoaded();
+            return _fitGameViewToWindow;
+        }
+        set
+        {
+            EnsureLoaded();
+            if (_fitGameViewToWindow == value) return;
+            _fitGameViewToWindow = value;
+            Save("FitGameViewToWindow");
+        }
+    }
+
     /// <summary>Engine log threshold from engine.json "LoggingLevel", written by the launcher's
     /// Logging level box: Error, Warning, Info (default), Debug/Verbose or Trace. Parsed by
     /// EntryPoint.ParseLoggingLevel at init; unknown values fall back to Info.</summary>
@@ -493,6 +519,26 @@ internal static class EngineSettings
             if (_panelLayoutPerCharacter == value) return;
             _panelLayoutPerCharacter = value;
             Save("PanelLayoutPerCharacter");
+        }
+    }
+
+    /// <summary>"PopOutReturnsToLastSpot" in engine.json (default true): a panel popped out again after
+    /// it was docked opens where it last was popped out (its saved screen spot, per character with the
+    /// layout), not over the spot it was docked at. Off: a manual pop-out opens where the panel sits,
+    /// as before. Settings > Interface > Window Layout (UI/PopOutPlacement.OpensAtSavedSpot).</summary>
+    public static bool PopOutReturnsToLastSpot
+    {
+        get
+        {
+            EnsureLoaded();
+            return _popOutReturnsToLastSpot;
+        }
+        set
+        {
+            EnsureLoaded();
+            if (_popOutReturnsToLastSpot == value) return;
+            _popOutReturnsToLastSpot = value;
+            Save("PopOutReturnsToLastSpot");
         }
     }
 
@@ -901,6 +947,10 @@ internal static class EngineSettings
                 (plpcEl.ValueKind == JsonValueKind.True || plpcEl.ValueKind == JsonValueKind.False))
                 _panelLayoutPerCharacter = plpcEl.GetBoolean();
 
+            if (doc.RootElement.TryGetProperty("PopOutReturnsToLastSpot", out var porEl) &&
+                (porEl.ValueKind == JsonValueKind.True || porEl.ValueKind == JsonValueKind.False))
+                _popOutReturnsToLastSpot = porEl.GetBoolean();
+
             if (doc.RootElement.TryGetProperty("RememberAcWindowPosition", out var rapEl) &&
                 (rapEl.ValueKind == JsonValueKind.True || rapEl.ValueKind == JsonValueKind.False))
                 _rememberAcWindowPosition = rapEl.GetBoolean();
@@ -951,6 +1001,10 @@ internal static class EngineSettings
             {
                 _preventIdleLogoff = pilEl.GetBoolean();
             }
+
+            if (doc.RootElement.TryGetProperty("FitGameViewToWindow", out var fgvEl) &&
+                (fgvEl.ValueKind == JsonValueKind.True || fgvEl.ValueKind == JsonValueKind.False))
+                _fitGameViewToWindow = fgvEl.GetBoolean();
 
             if (doc.RootElement.TryGetProperty("CloseOnServerDisconnect", out var cosdEl) &&
                 (cosdEl.ValueKind == JsonValueKind.True || cosdEl.ValueKind == JsonValueKind.False))
@@ -1018,8 +1072,8 @@ internal static class EngineSettings
         "MaxHotReloads", "ReportEndpoint", "CloseOnServerDisconnect", "AutoIdMode", "EnablePluginOverlayWindows", "LoggingLevel",
         "LoadAllServerPlugins", "TransitionGate", "WebPanel",
         "HoldReloadInWorld", "HoldReloadInWorldMaxMinutes",
-        "PanelLayoutPerCharacter",
-        "UiCostLog", "UiCostThresholdMs",
+        "PanelLayoutPerCharacter", "PopOutReturnsToLastSpot",
+        "UiCostLog", "UiCostThresholdMs", "FitGameViewToWindow",
     };
 
     // The engine.json keys this client changed this session. Every client keeps the whole settings
@@ -1091,10 +1145,14 @@ internal static class EngineSettings
                     w.WriteBoolean("RememberWindowLayout", false);
                 if (!_panelLayoutPerCharacter) // default true: leave the file as it was
                     w.WriteBoolean("PanelLayoutPerCharacter", false);
+                if (!_popOutReturnsToLastSpot) // default true: leave the file as it was
+                    w.WriteBoolean("PopOutReturnsToLastSpot", false);
                 if (_rememberAcWindowPosition) // default false: leave the file as it was
                     w.WriteBoolean("RememberAcWindowPosition", true);
                 if (!_closeOnServerDisconnect)   // default true: leave the file as it was
                     w.WriteBoolean("CloseOnServerDisconnect", false);
+                if (!_fitGameViewToWindow)       // default true: only a hand-set false is written
+                    w.WriteBoolean("FitGameViewToWindow", false);
                 if (!_transitionGate)      // default true: only a hand-set false is written
                     w.WriteBoolean("TransitionGate", false);
                 if (!_webPanel)            // default true: only a hand-set false is written

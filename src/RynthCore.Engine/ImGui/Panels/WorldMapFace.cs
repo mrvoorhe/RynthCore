@@ -60,6 +60,22 @@ internal static class WorldMapFeeds
         if (subscribed) UiSources.Characters.Unsubscribe();
         subscribed = false;
     }
+
+    /// <summary>The Mobs layer's feed (MobLocationSource) is polled only while the layer is on.</summary>
+    public static void SyncMobs(ref bool subscribed)
+    {
+        bool want = WorldMapSettings.Mobs;
+        if (want == subscribed) return;
+        subscribed = want;
+        if (want) { UiSources.MobLocations.Subscribe(); UiSources.MobLocations.RequestRefresh(); }
+        else UiSources.MobLocations.Unsubscribe();
+    }
+
+    public static void ReleaseMobs(ref bool subscribed)
+    {
+        if (subscribed) UiSources.MobLocations.Unsubscribe();
+        subscribed = false;
+    }
 }
 
 internal sealed class WorldMapFace : IImGuiPanel
@@ -76,7 +92,7 @@ internal sealed class WorldMapFace : IImGuiPanel
     }
 
     private readonly WorldMapView _view = new(mini: false);
-    private bool _charsSub;
+    private bool _charsSub, _mobsSub;
     private readonly byte[] _find = new byte[64];
     private string _findText = "";
     private List<NavPlace> _found = new();
@@ -94,12 +110,14 @@ internal sealed class WorldMapFace : IImGuiPanel
     {
         WorldMapFeeds.Unsubscribe();
         WorldMapFeeds.ReleaseCharacters(ref _charsSub);
+        WorldMapFeeds.ReleaseMobs(ref _mobsSub);
         _findOpen = false;
     }
 
     public void Draw()
     {
         WorldMapFeeds.SyncCharacters(ref _charsSub);
+        WorldMapFeeds.SyncMobs(ref _mobsSub);
         float w = Begin(out Vector2 origin, out Vector2 size);
         ImGuiNET.ImGui.PushFont(ImGuiFonts.Get(UiFont.Ui11));
         try
@@ -161,6 +179,8 @@ internal sealed class WorldMapFace : IImGuiPanel
         if (Button("##wm_rotate", "Rotate", new Vector2(x, y), new Vector2(52, h), rotate ? Teal : Text, rotate ? Selected : BtnFill,
                 enabled: canFollow, border: rotate ? Teal : 0))
             _view.Rotate = !rotate;
+        SafeImGui.SetItemTooltip(rotate ? "On: the way you face is up; the compass shows north. Click for north up."
+            : "North up. Click to turn the map so the way you face is up.");
         x += 56;
         if (Button("##wm_out", "-", new Vector2(x, y), new Vector2(24, h), Text, BtnFill)) _view.ZoomBy(1f / 1.5f);
         x += 28;
@@ -209,6 +229,7 @@ internal sealed class WorldMapFace : IImGuiPanel
             if (ImGuiNET.ImGui.Checkbox("Grid", ref WorldMapSettings.Grid)) WorldMapSettings.MarkDirty();
             if (ImGuiNET.ImGui.Checkbox("Other characters", ref WorldMapSettings.Characters)) WorldMapSettings.MarkDirty();
             if (ImGuiNET.ImGui.Checkbox("Buildings and roads", ref WorldMapSettings.Buildings)) WorldMapSettings.MarkDirty();
+            DrawMobsMenu();
             ImGuiNET.ImGui.EndPopup();
         }
 
@@ -281,5 +302,49 @@ internal sealed class WorldMapFace : IImGuiPanel
             if (clicked) pick = p;
         }
         if (pick != null) PickFound(pick);
+    }
+
+    /// <summary>
+    /// Show > Mobs: where RynthAi's monster location tracker has seen monsters on this server (off by
+    /// default), coloured by creature type or by real level, with names or colour only, and which types.
+    /// </summary>
+    private static void DrawMobsMenu()
+    {
+        ImGuiNET.ImGui.Separator();
+        if (ImGuiNET.ImGui.Checkbox("Mobs", ref WorldMapSettings.Mobs)) WorldMapSettings.MarkDirty();
+        SafeImGui.SetItemTooltip("Where monsters were first seen on this server (RynthAi: Settings > Navigation > Track Monster Locations)");
+        if (!WorldMapSettings.Mobs) return;
+        MobMapSnapshot? snap = UiSources.MobLocations.Current?.Value;
+        ImGuiNET.ImGui.Indent();
+        SafeImGui.TextDisabled(snap == null ? "Reading..." : snap.Path.Length == 0 ? "Not logged in, or RynthAi is older than the tracker." : snap.Status);
+        if (ImGuiNET.ImGui.RadioButton("Colour by type", !WorldMapSettings.MobColourByLevel)) { WorldMapSettings.MobColourByLevel = false; WorldMapSettings.MarkDirty(); }
+        ImGuiNET.ImGui.SameLine();
+        if (ImGuiNET.ImGui.RadioButton("By level", WorldMapSettings.MobColourByLevel)) { WorldMapSettings.MobColourByLevel = true; WorldMapSettings.MarkDirty(); }
+        SafeImGui.SetItemTooltip(snap?.HasLevels == true ? "Green (low) to red (200+); grey where no level was seen (appraise a monster to learn it)"
+            : "No levels known yet: appraise a monster to learn its level. Unknown levels are grey.");
+        if (ImGuiNET.ImGui.RadioButton("Names", WorldMapSettings.MobNames)) { WorldMapSettings.MobNames = true; WorldMapSettings.MarkDirty(); }
+        ImGuiNET.ImGui.SameLine();
+        if (ImGuiNET.ImGui.RadioButton("Colour only", !WorldMapSettings.MobNames)) { WorldMapSettings.MobNames = false; WorldMapSettings.MarkDirty(); }
+        if (snap != null && snap.Types.Length > 0 && ImGuiNET.ImGui.BeginMenu("Types"))
+        {
+            if (ImGuiNET.ImGui.Selectable("Show all", false, ImGuiSelectableFlags.NoAutoClosePopups)) { WorldMapSettings.MobHiddenTypes.Clear(); WorldMapSettings.MarkDirty(); }
+            if (ImGuiNET.ImGui.Selectable("Hide all", false, ImGuiSelectableFlags.NoAutoClosePopups))
+            {
+                foreach (int t in snap.Types) WorldMapSettings.MobHiddenTypes.Add(t);
+                WorldMapSettings.MarkDirty();
+            }
+            ImGuiNET.ImGui.Separator();
+            foreach (int t in snap.Types)
+            {
+                bool on = !WorldMapSettings.MobHiddenTypes.Contains(t);
+                if (ImGuiNET.ImGui.Checkbox(MobLocationData.TypeName(t) + "##mobtype" + t, ref on))
+                {
+                    if (on) WorldMapSettings.MobHiddenTypes.Remove(t); else WorldMapSettings.MobHiddenTypes.Add(t);
+                    WorldMapSettings.MarkDirty();
+                }
+            }
+            ImGuiNET.ImGui.EndMenu();
+        }
+        ImGuiNET.ImGui.Unindent();
     }
 }

@@ -37,8 +37,16 @@
     <Compile Include="..\..\src\RynthCore.Engine\UI\Panels\RynthChatPresets.cs" Link="Engine\RynthChatPresets.cs" />
     <!-- 2026-10-19: re-reading the shared rynthchat_settings.json when another client saved it. -->
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\SharedFileWatch.cs" Link="Engine\SharedFileWatch.cs" />
+    <!-- 2026-11-27: a save merges with another client's newer file instead of writing over it. -->
+    <Compile Include="..\..\src\RynthCore.Engine\UI\Data\ChatSettingsMerge.cs" Link="Engine\ChatSettingsMerge.cs" />
+    <!-- 2026-11-27: a server command sent before AC's chat target is captured goes out as "@command". -->
+    <Compile Include="..\..\src\RynthCore.Engine\Compatibility\ServerCommandFallback.cs" Link="Engine\ServerCommandFallback.cs" />
     <!-- 2026-11-05: a plugin's own colour for a line it writes (RynthAi's Info text colour). -->
     <Compile Include="..\..\src\RynthCore.Engine\UI\Data\ChatOwnColors.cs" Link="Engine\ChatOwnColors.cs" />
+    <!-- 2026-12-11: compact combat lines (a display transform of the game's damage lines). -->
+    <Compile Include="..\..\src\RynthCore.Engine\UI\Data\ChatCompact.cs" Link="Engine\ChatCompact.cs" />
+    <!-- 2026-12-11: repeated lines fold into one with a count. -->
+    <Compile Include="..\..\src\RynthCore.Engine\UI\Data\ChatRepeats.cs" Link="Engine\ChatRepeats.cs" />
   </ItemGroup>
 
 </Project>

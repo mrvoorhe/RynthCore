@@ -11,7 +11,7 @@ namespace LauncherSettingsTests;
 /// RynthCore and Decal, read with JsonStringEnumConverter, so "DecalBridge" makes the whole
 /// appsettings.json unreadable for it.
 /// </summary>
-internal static class Program
+internal static partial class Program
 {
     private static int _checks, _failed;
     private static string _dir = "";
@@ -20,8 +20,12 @@ internal static class Program
     private static string Bak => Main_ + ".bak";
     private static string Sidecar => Path.Combine(_dir, DecalAccountModes.FileName);
 
-    private static int Main()
+    private static int Main(string[] args)
     {
+        // Copies of this program started by the cross-process DXVK scenario.
+        if (args.Length == 4 && args[0] == "--dxvk-child")
+            return DxvkChild(args[1], args[2], args[3]);
+
         string root = Path.Combine(Path.GetTempPath(), "rc-launcher-settings-tests-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -699,6 +703,8 @@ internal static class Program
                 Check(!File.Exists(swap.LivePath), "live file removed so the game writes its defaults");
             });
 
+            RunDxvkScenarios(root);
+
             // A kill while createdump.exe / WerFault.exe writes a client's crash dump cuts the dump
             // short; the launcher's kills wait for the writer, then Grace more, at most MaxHold.
             Scenario("crash dump writers: which client a command line names", root, () =>
@@ -804,6 +810,23 @@ internal static class Program
                 s.FixPaletteLeak = false;
                 AppSettingsStore.Save(s);
                 Check(!AppSettingsStore.Load().FixPaletteLeak, "unchecked, saved and loaded: off");
+            });
+
+            // "Update RynthNav map automatically": on by default, a missing key is on (settings from
+            // before it), and it saves on its own, apart from "Update plugins automatically".
+            Scenario("map auto-update: on by default, a missing key is on, saved apart from plugins", root, () =>
+            {
+                Check(new AppSettings().AutoUpdateNavData, "a new install: on");
+                File.WriteAllText(Main_, """{ "AutoUpdatePlugins": false }""");
+                AppSettings old = AppSettingsStore.Load();
+                Check(old.AutoUpdateNavData && !old.AutoUpdatePlugins, "an appsettings.json without the key: on (plugins stay off)");
+
+                AppSettings s = Sample();
+                s.AutoUpdatePlugins = true;
+                s.AutoUpdateNavData = false;
+                AppSettingsStore.Save(s);
+                AppSettings back = AppSettingsStore.Load();
+                Check(!back.AutoUpdateNavData && back.AutoUpdatePlugins, "map off, plugins on: saved and loaded as set");
             });
         }
         finally

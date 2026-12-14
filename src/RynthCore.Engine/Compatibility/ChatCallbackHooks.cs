@@ -574,6 +574,7 @@ internal static class ChatCallbackHooks
         {
             string? line = ReadWidePString(text);
             LogoffOriginProbe.RecordChat($"AC OutgoingChat src={commandSource}", line);
+            try { D3D9.GameViewFit.OnOutgoingChat(line); } catch { }
 
             // Capture the chat-manager 'this' + command source from the live submit
             // so ChatCommandDispatcher can re-invoke this function directly later.

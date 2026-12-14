@@ -17,6 +17,7 @@ internal static class SmartBoxHooks
     private const uint VectorUpdateOpcode = 0x0000F74E;
     private const uint UpdateObjectOpcode = 0x0000F7DB;
     private const uint ServerObjectDeleteOpcode = 0x0000F747;
+    private const uint InventoryRemoveObjectOpcode = 0x00000024;   // [opcode][objectId]: it left the inventory
     private const uint PlayerTeleportOpcode = 0x0000F751;
 
     // ACSmartBox::DispatchSmartBoxEvent
@@ -145,8 +146,15 @@ internal static class SmartBoxHooks
             //  0xF751 PlayerTeleport: a teleport starts, so queued game actions hold for the
             //   settle window from this moment (WorldTransitionState), whatever the per-tick
             //   teleport_in_progress sample catches.
+            //  Both 0xF747 and 0x0024 InventoryRemoveObject: an item that was on is gone (an arrow
+            //   stack shot to nothing), so the wield record drops it (R-20261203-043816-51ab).
             if (info.Opcode == ServerObjectDeleteOpcode && info.RawObjectId != 0)
+            {
                 AutoIdService.OnServerDelete(info.RawObjectId);
+                EquipmentTracker.OnGone(info.RawObjectId, "deleted");
+            }
+            else if (info.Opcode == InventoryRemoveObjectOpcode && info.RawObjectId != 0)
+                EquipmentTracker.OnGone(info.RawObjectId, "removed from the inventory");
             else if (info.Opcode == PlayerTeleportOpcode)
                 PlayerLifecycleLog.OnTeleportMessage();
 
@@ -183,6 +191,7 @@ internal static class SmartBoxHooks
 
         EnchantmentChange? enchantment = null;
         bool answered = false;
+        uint putItem = 0, putContainer = 0;
         try
         {
             // Reject undersized payloads instead of clamping up: an inflated
@@ -204,6 +213,11 @@ internal static class SmartBoxHooks
                 // opening AC's dialog.
                 if (eventType == ConfirmationResponder.EventConfirmationRequest)
                     answered = ConfirmationResponder.OnRequest(data, (uint)len);
+                if (eventType == 0x0022 && len >= 12)   // InventoryPutObjInContainer: [item][container]..
+                {
+                    putItem = unchecked((uint)Marshal.ReadInt32(IntPtr.Add(data, 4)));
+                    putContainer = unchecked((uint)Marshal.ReadInt32(IntPtr.Add(data, 8)));
+                }
             }
         }
         catch { }
@@ -214,6 +228,14 @@ internal static class SmartBoxHooks
             return 0;
 
         uint status = pOriginal(thisPtr, data, size);
+
+        // After AC's own handler moved the item: an item the server put into one of our packs
+        // straight out of an open corpse or chest leaves that container's contents list, or AC
+        // deletes it 25 s after the container closes (GroundContentsRelease, 2026-12-01).
+        if (putItem != 0)
+        {
+            try { GroundContentsRelease.OnPutInContainer(putItem, putContainer); } catch { }
+        }
 
         // Enchantment events are queued AFTER the original ran: by then AC's
         // CEnchantmentRegistry holds the change (ClientMagicSystem::Handle_Magic__*
@@ -468,23 +490,23 @@ internal static class SmartBoxHooks
     private static readonly object _weenieErrorLock = new();
     private static int _weenieErrorSeq;
     private static uint _weenieErrorCode, _weenieErrorEvent, _weenieErrorObject;
-    private static int _weenieErrorLogCount;
+    private static readonly WeenieErrorLogGate _weenieErrorLog = new();
 
     private static void RecordWeenieError(uint eventType, uint code, uint objectId)
     {
-        int seq;
+        int seq, skipped;
+        bool log;
         lock (_weenieErrorLock)
         {
             seq = ++_weenieErrorSeq;
             _weenieErrorCode = code;
             _weenieErrorEvent = eventType;
             _weenieErrorObject = objectId;
+            log = _weenieErrorLog.ShouldLog(eventType, Environment.TickCount64, out skipped);
         }
-        if (_weenieErrorLogCount < 25)
-        {
-            _weenieErrorLogCount++;
-            RynthLog.Compat($"WeenieError seq={seq} evt=0x{eventType:X3} err=0x{code:X4} obj=0x{objectId:X8}");
-        }
+        if (log)
+            RynthLog.Compat($"WeenieError seq={seq} evt=0x{eventType:X3} err=0x{code:X4} obj=0x{objectId:X8}"
+                            + (skipped > 0 ? $" ({skipped} more since the last line)" : ""));
     }
 
     /// <summary>

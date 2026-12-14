@@ -390,7 +390,7 @@ internal static class HotkeyService
 
         if (a.Chat != null)
         {
-            // VTank-style actions that are RynthAi /ra commands (the same as typing them).
+            // The VTank group's actions ("More bot actions") are RynthAi /ra commands (the same as typing them).
             if (a.HasParam && b.Command.Trim().Length == 0)
             {
                 Reply($"Hotkey {b.Combo}: '{a.Name}' has no {a.Param!.ToLowerInvariant()} (edit it in Settings > Hotkeys).");
@@ -413,6 +413,7 @@ internal static class HotkeyService
             case "vt:cancelforcebuff": UI.Data.RynthAiCommands.CancelForceRebuff(); break;
             case "patrol": UI.Data.RynthAiCommands.SendNavCommand("{\"Cmd\":\"dunPatrol\"}", refreshPatrol: true); break;
             case "autosort": UI.Data.RynthSortCommands.ToggleAuto(); break;
+            case HotkeyActions.AppraiseId: Appraise(b); break;
             case "reload":
                 // As /rc rl and the bar's RL: signalled from a pool thread (the reload shuts this engine down).
                 RynthLog.Compat("Hotkeys: engine reload requested.");
@@ -423,6 +424,19 @@ internal static class HotkeyService
                 Reply($"Hotkey {b.Combo}: '{a.Name}' isn't wired up in this engine.");
                 break;
         }
+    }
+
+    /// <summary>
+    /// The Appraise hotkey: reports the object under the mouse (else the selection) as the player's pick
+    /// (PlayerPicks Hotkey, API v100 GetPlayerPick); the plugin showing appraisals opens on it. AC's main thread.
+    /// </summary>
+    private static void Appraise(HotkeyBinding b)
+    {
+        uint selected = 0;
+        try { selected = Compatibility.ClientHelperHooks.GetSelectedItemId(); } catch { }
+        uint id = HotkeyActions.AppraiseTarget(Compatibility.SmartBoxMouseHooks.ObjectUnderCursor(), selected);
+        if (id == 0) { Reply($"Hotkey {b.Combo}: nothing is under the mouse or selected to appraise."); return; }
+        Compatibility.PlayerPicks.Record(id, Compatibility.PlayerPicks.Kind.Hotkey, $"hotkey {b.Combo}");
     }
 
     private static void Reply(string text) => AcMainThreadQueue.EnqueueWriteToChat("[RynthCore] " + text, 1);
